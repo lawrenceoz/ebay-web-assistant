@@ -88,6 +88,13 @@ function popupHarness(html, { saved } = {}) {
         'width-control', 'height-control', 'paper-rule', 'local-image', 'local-file',
         'remove-image', 'save-settings', 'reset-position', 'print'];
     const e = Object.fromEntries(ids.map(id => [id, new Element({ id })]));
+    const identifiers = [...html.matchAll(/<div class="ebay-identifier"[^>]*>(.*?)<\/div>/g)].map(match => {
+        const element = new Element({ textContent: match[1] });
+        element.matches['.phone-number, .hideable, .forsign, .ebay-identifier'] = element;
+        return element;
+    });
+    const streets = [...html.matchAll(/<div class="street-line">(.*?)<\/div>/g)].map(match => new Element({ textContent: match[1] }));
+    const recipient = new Element({ textContent: html.match(/<div class="recipient">(.*?)<\/div>/)[1] });
     Object.assign(e['paper'], { value: 'A4' });
     Object.assign(e['paper-width'], { value: '210' });
     Object.assign(e['paper-height'], { value: '297' });
@@ -112,7 +119,7 @@ function popupHarness(html, { saved } = {}) {
         // content/font-size changes, rather than treating it as unrotated.
         const fontScale = Number.parseFloat(e.addresses.style.fontSize || '16') / 16;
         const imageHeight = e['local-image'].hidden ? 0 : (e['local-image'].naturalHeight || 0);
-        let width = 205 * fontScale, height = (100 + ['phone-number', 'delivery-note', 'handling-label'].filter(id => !e[id].hidden).length * 20) * fontScale + imageHeight;
+        let width = 205 * fontScale, height = (100 + (['phone-number', 'delivery-note', 'handling-label'].filter(id => !e[id].hidden).length + identifiers.filter(id => !id.hidden).length) * 20) * fontScale + imageHeight;
         if (e.addresses.style.transform === 'rotate(90deg)') {
             left += (width - height) / 2; top += (height - width) / 2;
             [width, height] = [height, width];
@@ -139,7 +146,7 @@ function popupHarness(html, { saved } = {}) {
     };
     const embedded = html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1];
     vm.runInNewContext(embedded, sandbox, { filename: 'generated-popup.js' });
-    return { e, window, document, calls, stored: () => JSON.parse(stored || '{}') };
+    return { e, window, document, calls, identifiers, streets, recipient, stored: () => JSON.parse(stored || '{}') };
 }
 
 function near(value, expected, tolerance = 0.15) {
@@ -196,9 +203,9 @@ test('original rotated address mode toggles vertical centering and restores on E
 });
 
 test('layout anchored to Australian state/postcode: optional company, unit and explicit duplicate locality', async () => {
-    const entry = syntheticEntry({ fields: ['Example Recipient', 'Ebay: & Example', 'Unit 4', '8 Sample Road, Exampleville', 'Exampleville', 'New South Wales', '2000', 'Australia'] });
+    const entry = syntheticEntry({ fields: ['Example Recipient', 'Example eBay: & Company', 'Unit 4', '8 Sample Road, Exampleville', 'Exampleville', 'New South Wales', '2000', 'Australia'] });
     entry.click(); const html = await entry.html();
-    assert.match(html, /Ebay: &amp; Example/); assert.match(html, /Unit 4/);
+    assert.match(html, /class="street-line">Example eBay: &amp; Company<\/div>/); assert.match(html, /Unit 4/);
     assert.match(html, /class="street-line">8 Sample Road<\/div>/);
     assert.doesNotMatch(html, /8 Sample Road, Exampleville/); assert.match(html, /Exampleville, NSW 2000/);
 });
@@ -298,7 +305,7 @@ test('normal centering, right-click hide optional, drag arithmetic, pointer mism
     original(e);
     e.addresses.fire('dblclick', event(new Element())); assert.notEqual(e.addresses.style.left, '26mm');
     e.addresses.fire('dblclick', event(new Element())); near(e.addresses.style.left, 26);
-    const note = new Element(); note.matches['.phone-number, .hideable, .forsign'] = note;
+    const note = new Element(); note.matches['.phone-number, .hideable, .forsign, .ebay-identifier'] = note;
     const rightClick = event(note); e.addresses.fire('contextmenu', rightClick);
     assert.equal(note.hidden, true); assert.equal(rightClick.prevented, true);
     e.dragHandle.fire('pointerdown', event(e.dragHandle, { button: 0, pointerId: 4, clientX: 100, clientY: 120 }));
@@ -348,7 +355,7 @@ test('optional phone and predefined wording are explicit per-preview opt-ins, no
     assert.equal(e['delivery-note'].textContent, 'Please ring the bell'); assert.equal(e['delivery-note'].hidden, false);
     e['handling-template'].value = 'no-bend'; e['handling-template'].fire('change');
     assert.equal(e['handling-label'].textContent, 'PLEASE DO NOT BEND'); assert.equal(e['handling-label'].hidden, false);
-    e['delivery-note'].matches['.phone-number, .hideable, .forsign'] = e['delivery-note'];
+    e['delivery-note'].matches['.phone-number, .hideable, .forsign, .ebay-identifier'] = e['delivery-note'];
     e.addresses.fire('contextmenu', event(e['delivery-note']));
     assert.equal(e['delivery-template'].value, 'none'); assert.equal(e['delivery-note'].hidden, true);
     for (const payload of ['<img src=x onerror=alert(1)>', '</script>', 'Unicode & 文字', '__proto__', '', 'unknown']) {
@@ -397,4 +404,82 @@ test('malformed stored preferences and invalid types do not opt into content or 
         assert.equal(e['delivery-note'].hidden, true); assert.equal(e['handling-label'].hidden, true); assert.equal(e['phone-number'].hidden, true);
         assertXY(e, (210 - 205 / 3.78) / 2, (297 - 100 / 3.78) / 2);
     }
+});
+
+test('explicit identifier rows render below phone, hide independently and preserve other rows in rotated preview', async () => {
+    const entry = syntheticEntry({ fields: ['Example Recipient', '  eBay: EXAMPLE-000  ', 'Example eBay: & Company', 'Unit 4', 'EBAY : EXAMPLE-001', '8 Sample Road', 'Exampleville', 'NSW', '2000', 'Australia'] });
+    entry.click(entry.first); const html = await entry.html();
+    const { e, identifiers, streets, recipient, stored, document } = popupHarness(html);
+    assert.deepEqual(identifiers.map(row => row.textContent), ['eBay: EXAMPLE-000', 'EBAY : EXAMPLE-001']);
+    assert.deepEqual(streets.map(row => row.textContent), ['Example eBay: &amp; Company', 'Unit 4', '8 Sample Road']);
+    assert.ok(html.indexOf('id="phone-number"') < html.indexOf('class="ebay-identifier"'));
+    assert.ok(html.indexOf('class="ebay-identifier"') < html.indexOf('class="street-line"'));
+    assert.equal(identifiers.every(row => !row.hidden), true);
+    assert.equal(e['phone-number'].hidden, true);
+    e['show-phone'].checked = true; e['show-phone'].fire('change');
+    e['delivery-template'].value = 'ring-bell'; e['delivery-template'].fire('change');
+    e['handling-template'].value = 'care'; e['handling-template'].fire('change');
+    setXY(e, 30, 35);
+    const rightClick = event(identifiers[0]); e.addresses.fire('contextmenu', rightClick);
+    assert.equal(rightClick.prevented, true); assert.equal(identifiers[0].hidden, true);
+    assert.equal(identifiers[1].hidden, false); assert.equal(e['phone-number'].hidden, false);
+    assert.equal(e['delivery-note'].hidden, false); assert.equal(e['handling-label'].hidden, false);
+    assert.equal(streets.every(row => !row.hidden), true); assert.equal(recipient.hidden, false);
+    for (const unrelated of [streets[0], recipient]) {
+        const native = event(unrelated); e.addresses.fire('contextmenu', native);
+        assert.equal(native.prevented, false); assert.equal(unrelated.hidden, false);
+    }
+    assertXY(e, 30, 35);
+    e['save-settings'].fire('click');
+    assert.deepEqual(Object.keys(stored()).sort(), ['font', 'height', 'paper', 'placement', 'preset', 'width']);
+    assert.doesNotMatch(JSON.stringify(stored()), /EXAMPLE-00|identifier|hidden/);
+    document.fire('keydown', { key: 'Escape' }); assert.equal(identifiers[0].hidden, true);
+    const another = syntheticEntry({ fields: ['Example Recipient', 'eBaY: EXAMPLE-002', '8 Sample Road', 'Exampleville', 'NSW', '2000'], phone: '' });
+    another.click(another.first);
+    const next = popupHarness(await another.html(), { saved: stored() });
+    assert.deepEqual(next.identifiers.map(row => row.textContent), ['eBaY: EXAMPLE-002']);
+    assert.equal(next.identifiers[0].hidden, false);
+    assert.equal(next.e['show-phone'].disabled, true); assert.equal(next.e['phone-number'].hidden, true);
+});
+
+test('blank prefix and embedded eBay text stay ordinary rows; no identifier extracted from recipient or locality', async () => {
+    const entry = syntheticEntry({ fields: ['eBay: EXAMPLE-RECIPIENT', 'eBay:', 'Example eBay: Shop', '8 Example eBay: Road', 'eBay: EXAMPLE-LOCALITY', 'NSW', '2000'] });
+    entry.click(); const html = await entry.html();
+    const { identifiers, streets, recipient } = popupHarness(html);
+    assert.equal(identifiers.length, 0);
+    assert.deepEqual(streets.map(row => row.textContent), ['eBay:', 'Example eBay: Shop', '8 Example eBay: Road']);
+    assert.equal(recipient.textContent, 'To: eBay: EXAMPLE-RECIPIENT');
+    assert.match(html, /eBay: EXAMPLE-LOCALITY, NSW 2000/);
+    for (const incomplete of [
+        ['Example Recipient', 'eBay: EXAMPLE-000', 'Exampleville', 'NSW', '2000'],
+        ['Example Recipient', 'eBay:', 'Exampleville', 'NSW', '2000']
+    ]) {
+        const malformed = syntheticEntry({ fields: incomplete });
+        assert.equal(malformed.click().prevented, false); assert.equal(malformed.calls.opened.length, 0);
+        assert.match(malformed.calls.alerts[0], /Street address is incomplete/);
+    }
+});
+
+test('explicit identifier text is escaped literally, even with Unicode and hostile markup', async () => {
+    const entry = syntheticEntry({ fields: ['Example Recipient', 'eBay: EXAMPLE-文字 & <img src=x onerror=alert(1)> </script>', '8 Sample Road', 'Exampleville', 'NSW', '2000'] });
+    entry.click(); const html = await entry.html();
+    const { identifiers } = popupHarness(html);
+    assert.equal(identifiers.length, 1);
+    assert.equal(identifiers[0].textContent, 'eBay: EXAMPLE-文字 &amp; &lt;img src=x onerror=alert(1)&gt; &lt;/script&gt;');
+    assert.doesNotMatch(html, /<img src=x/);
+    assert.match(html, /connect-src 'none'/);
+});
+
+test('normal-mode identifier hide collapses the complete row; no blank-line placeholder', async () => {
+    const entry = syntheticEntry({ fields: ['Example Recipient', 'eBay: EXAMPLE-000', '8 Sample Road', 'Exampleville', 'NSW', '2000'] });
+    entry.click(); const html = await entry.html();
+    const { e, identifiers } = popupHarness(html);
+    assert.match(html, /\[hidden\]\s*\{\s*display:\s*none\s*!important/);
+    assert.equal(identifiers[0].hidden, false);
+    setXY(e, 30, 35);
+    const before = e.addresses.getBoundingClientRect().height;
+    e.addresses.fire('contextmenu', event(identifiers[0]));
+    assert.equal(identifiers[0].hidden, true); assert.equal(identifiers[0].textContent, 'eBay: EXAMPLE-000');
+    assert.equal(e.addresses.getBoundingClientRect().height, before - 20);
+    assertXY(e, 30, 35);
 });

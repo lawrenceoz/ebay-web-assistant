@@ -35,8 +35,10 @@ async function fixture(t, { fields = defaultFields, second = null, phone = '0000
             return;
         }
         await route.fulfill({
-            contentType: 'text/html',
-            body: '<!doctype html><title>Synthetic order fixture (not live eBay)</title><link rel="icon" href="data:,">' +
+            // Playwright encodes this fixture string as UTF-8. Declare it
+            // explicitly so Chromium does not decode Unicode as Windows-1252.
+            contentType: 'text/html; charset=utf-8',
+            body: '<!doctype html><meta charset="utf-8"><title>Synthetic order fixture (not live eBay)</title><link rel="icon" href="data:,">' +
                 '<div class="address" id="primary">' + fieldsMarkup(fields) + '</div>' +
                 (second ? '<div class="address" id="secondary">' + fieldsMarkup(second) + '</div>' : '') +
                 (phone ? '<div class="phone ship-itm"><span class="tooltip__host clickable">' + html(phone) + '</span></div>' : '') +
@@ -148,11 +150,11 @@ test('address double-click rotates and retains the 70mm/26mm defaults, centering
     assert.deepEqual(unexpected, []);
 });
 test('valid optional company and explicit locality suffix, escaped text, no network or script injection', async t => {
-    const fields = ['Example <img src=x onerror=alert(1)>', 'Ebay: & Example', 'Unit 4 / 8 Sample Road, Exampleville', 'Exampleville', 'New South Wales', '2000', 'Australia'];
+    const fields = ['Example <img src=x onerror=alert(1)>', 'Example eBay: & Company', 'Unit 4 / 8 Sample Road, Exampleville', 'Exampleville', 'New South Wales', '2000', 'Australia'];
     const { page, unexpected } = await fixture(t, { fields });
     const popup = await openPopup(page);
     assert.equal(await popup.locator('.recipient').textContent(), 'To: Example <img src=x onerror=alert(1)>');
-    assert.deepEqual(await popup.locator('.street-line').allTextContents(), ['Ebay: & Example', 'Unit 4 / 8 Sample Road']);
+    assert.deepEqual(await popup.locator('.street-line').allTextContents(), ['Example eBay: & Company', 'Unit 4 / 8 Sample Road']);
     assert.equal(await popup.locator('.locality').textContent(), 'Exampleville, NSW 2000');
     assert.equal(await popup.locator('img').count(), 1);
     assert.deepEqual(unexpected, []);
@@ -350,4 +352,87 @@ test('visible X/Y measure the transformed address box and remain after font/labe
     await assertXY(popup, 24.5, 35.6);
     await setXY(popup, -10, 5);
     assert.match(await popup.locator('#status').textContent(), /outside/);
+});
+
+test('normal identifier row right-click fully collapses it and the following address moves up', async t => {
+    const fields = ['Example Recipient', 'eBay: EXAMPLE-000', '8 Sample Road', 'Exampleville', 'NSW', '2000', 'Australia'];
+    const { page, unexpected } = await fixture(t, { fields });
+    const popup = await openPopup(page);
+    await setXY(popup, 30, 35);
+    await popup.locator('#show-phone').check();
+    const identifier = popup.locator('.ebay-identifier');
+    const street = popup.locator('.street-line').first();
+    assert.equal(await identifier.textContent(), 'eBay: EXAMPLE-000');
+    assert.equal(await popup.locator('#phone-number + .ebay-identifier').count(), 1);
+    assert.equal(await identifier.isVisible(), true);
+    const rowHeight = (await identifier.boundingBox()).height;
+    const streetPosition = () => street.evaluate(el => el.getBoundingClientRect().top - document.getElementById('page').getBoundingClientRect().top);
+    const before = await streetPosition();
+    await identifier.click({ button: 'right' });
+    assert.equal(await identifier.isVisible(), false);
+    assert.equal(await identifier.boundingBox(), null);
+    assert.equal(await identifier.evaluate(el => getComputedStyle(el).display), 'none');
+    assert.ok(Math.abs((before - await streetPosition()) - rowHeight) <= 1, 'the next address row should move up by the hidden identifier height');
+    await assertXY(popup, 30, 35);
+    assert.equal(await street.textContent(), '8 Sample Road');
+    assert.equal(await popup.locator('.recipient').textContent(), 'To: Example Recipient');
+    assert.equal(await popup.locator('#phone-number').isVisible(), true);
+    const native = await street.evaluate(el => {
+        const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
+        el.dispatchEvent(event); return event.defaultPrevented;
+    });
+    assert.equal(native, false);
+    assert.equal(await street.isVisible(), true);
+    await popup.locator('#save-settings').click();
+    const stored = await popup.evaluate(() => localStorage.getItem('ebay-web-assistant:print-settings:v1'));
+    assert.doesNotMatch(stored, /EXAMPLE-000|identifier|hidden/);
+    await popup.close();
+    const again = await openPopup(page);
+    assert.equal(await again.locator('.ebay-identifier').isVisible(), true);
+    assert.equal(await again.locator('#phone-number').isVisible(), false);
+    assert.deepEqual(unexpected, []);
+});
+
+test('mixed-case identifier rows separately hide in rotated mode without affecting phone, notes or coordinates', async t => {
+    const fields = ['Example Recipient', '  eBay: EXAMPLE-000  ', 'Example eBay: & Company', 'Unit 4', 'EBAY : EXAMPLE-001', '8 Sample Road', 'Exampleville', 'NSW', '2000', 'Australia'];
+    const { page, unexpected } = await fixture(t, { fields });
+    const popup = await openPopup(page, '#primary span:first-child');
+    await setXY(popup, 30, 35);
+    await popup.locator('#show-phone').check();
+    await popup.locator('#delivery-template').selectOption('ring-bell');
+    await popup.locator('#handling-template').selectOption('care');
+    const ids = popup.locator('.ebay-identifier');
+    assert.deepEqual(await ids.allTextContents(), ['eBay: EXAMPLE-000', 'EBAY : EXAMPLE-001']);
+    assert.deepEqual(await popup.locator('.street-line').allTextContents(), ['Example eBay: & Company', 'Unit 4', '8 Sample Road']);
+    await ids.first().click({ button: 'right' });
+    assert.equal(await ids.first().boundingBox(), null);
+    assert.equal(await ids.nth(1).isVisible(), true);
+    assert.equal(await popup.locator('#phone-number').isVisible(), true);
+    assert.equal(await popup.locator('#delivery-note').isVisible(), true);
+    assert.equal(await popup.locator('#handling-label').isVisible(), true);
+    await assertXY(popup, 30, 35);
+    await popup.locator('#reset-position').click();
+    assert.equal(await ids.first().isVisible(), false);
+    assert.equal(await ids.nth(1).isVisible(), true);
+    assert.deepEqual(unexpected, []);
+});
+
+test('identifier escaping, blank/embedded prefix preservation, missing phone, and missing street refusal', async t => {
+    const fields = ['Example Recipient', 'eBay: EXAMPLE-文字 & <img src=x onerror=alert(1)> </script>', 'eBay:', 'Example eBay: Shop', '8 Sample Road', 'Exampleville', 'NSW', '2000'];
+    const { page, unexpected } = await fixture(t, { fields, phone: '' });
+    // Check the fixture before the actual userscript reads it, then the Blob
+    // preview; the Unicode payload must round-trip unchanged and escaped.
+    assert.equal(await page.evaluate(() => document.characterSet), 'UTF-8');
+    assert.equal(await page.locator('#primary .tooltip__host.clickable').nth(1).textContent(), fields[1]);
+    const popup = await openPopup(page);
+    assert.equal(await popup.evaluate(() => document.characterSet), 'UTF-8');
+    assert.equal(await popup.locator('.ebay-identifier').count(), 1);
+    assert.equal(await popup.locator('.ebay-identifier').textContent(), fields[1]);
+    assert.deepEqual(await popup.locator('.street-line').allTextContents(), ['eBay:', 'Example eBay: Shop', '8 Sample Road']);
+    assert.equal(await popup.locator('#show-phone').isDisabled(), true);
+    assert.equal(await popup.locator('.ebay-identifier').isVisible(), true);
+    assert.equal(await popup.locator('img').count(), 1); // only the optional local-image element
+    assert.deepEqual(unexpected, []);
+    const incomplete = await fixture(t, { fields: ['Example Recipient', 'eBay: EXAMPLE-000', 'Exampleville', 'NSW', '2000'] });
+    await expectAlertWithoutPopup(incomplete.page, '#copy', /Street address is incomplete/);
 });

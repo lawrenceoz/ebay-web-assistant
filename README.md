@@ -2,7 +2,7 @@
 
 [![Userscript tests](https://github.com/lawrenceoz/ebay-web-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/lawrenceoz/ebay-web-assistant/actions/workflows/ci.yml)
 
-**Preview release candidate · v1.4.0-rc.2 (experimental)**
+**Preview release candidate · v1.4.0-rc.3 (experimental)**
 
 A lightweight userscript that turns a shipping address on an eBay Australia order-details page into a printable preview, without copying buyer information into a third-party service.
 
@@ -13,6 +13,7 @@ A lightweight userscript that turns a shipping address on an eBay Australia orde
 - Choose A4, DL, C6, C5, US #10, or a custom paper size and font size.
 - Adjust visible X/Y placement in millimetres, drag the address block, double-click it to toggle centering on the appropriate axis, or press Esc to restore its starting position.
 - Phone number, delivery note, handling label and local image are off by default. Opt into these for the current preview only; right-click the optional item to hide or remove it.
+- Recognized eBay identifier rows appear separately below the phone (or recipient when the phone is hidden). Right-click any identifier to remove that entire printed row; the address below moves up without a blank line.
 - Select a local PNG, JPEG, or WebP image when needed. It is never uploaded or remembered.
 - Print from the preview. A warning identifies content likely to extend outside the paper.
 
@@ -38,7 +39,9 @@ Ordinary single-click copying remains managed by eBay. Double-click handling doe
 
 **Optional content:** Select a delivery-note or handling-label template only if it applies to this parcel. Templates are fixed plain text, not carrier-service guarantees. The phone checkbox is available only when the script has an unambiguous phone field; checking it includes the phone on the current print. All optional selections and local images reset when a new preview opens. No arbitrary note text, buyer detail, image or optional-content selection is saved.
 
-Address parsing and preview rendering happen in the browser. There is no remote image, telemetry, external library, upload, or clipboard-reading request in the runtime script. It runs only on the matched Australian order-details page. Buyer name, address, phone number, optional note/label selection and local image are not saved by the script in local storage. The browser's print system may retain its own data or PDF files; handle those according to your own privacy and retention requirements.
+**eBay identifier rows:** A separate nonempty address-detail row beginning with `eBay:` (case-insensitive; spaces around the colon are allowed) is displayed below the phone. Right-click the identifier itself to hide only that row and collapse the space it occupied. Other recipient/address lines and enabled optional items remain unchanged, and X/Y placement stays synchronized. Ordinary text containing “eBay” or an empty prefix is not treated as a removable identifier. Each new preview displays its own extracted identifier rows; neither the identifier nor its hidden state is saved.
+
+Address parsing and preview rendering happen in the browser. There is no remote image, telemetry, external library, upload, or clipboard-reading request in the runtime script. It runs only on the matched Australian order-details page. Buyer name, address, phone number, eBay identifier, identifier hidden state, optional note/label selection and local image are not saved by the script in local storage. The browser's print system may retain its own data or PDF files; handle those according to your own privacy and retention requirements.
 
 The preview preserves names and street casing; recognized Australian states are normalized to their standard abbreviations, and postcodes retain leading zeroes. A clearly punctuation-separated duplicate suburb is removed. Text that might be part of a legitimate street name is kept, so some eBay layouts may require a manual address check. Unrecognized, foreign or incomplete addresses are refused rather than guessed.
 
@@ -47,7 +50,7 @@ The preview preserves names and street casing; recognized Australian states are 
 ## Supported scope and limitations
 
 - Current selector scope is the legacy eBay Australia shipping-address markup inherited from the original script. Other regions, international address formats, seller hub redesigns and additional account configurations are not supported by this candidate.
-- Actual eBay DOM, browser extension installation and a physical printer have not yet been verified. RC2's dependency-free synthetic suite passed locally, and its updated Chromium browser suite passed in [GitHub Actions](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51802170308). See [TESTING.md](./TESTING.md).
+- Actual eBay DOM, browser extension installation and a physical printer have not yet been verified. RC3's dependency-free synthetic suite passes locally; the updated RC3 browser suite awaits execution. The previous RC2 full Chromium synthetic-page suite passed in [GitHub Actions](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51802170308). See [TESTING.md](./TESTING.md).
 - The layout uses millimetres and CSS paper sizes, but browsers and drivers may override them or have a non-printable margin. Long names, large fonts and rotated layouts can require manual positioning. Do not send a parcel without checking the destination.
 - A4 remains the default. Small envelopes may need a smaller font or a normal orientation.
 - Delivery notes, handling labels and phone display are optional per parcel, including in the Original layout. They do not establish or modify a carrier shipping service.
@@ -69,7 +72,7 @@ Node.js 20+ is required for development. The two test suites use fabricated orde
 
 ## Release status and license
 
-This is an experimental source preview, not a stable release. RC2 synthetic browser automation passed in CI; live eBay integration and physical printing still need verification. See the [release checklist](./RELEASE-CHECKLIST.md).
+This is an experimental source preview, not a stable release. RC2 synthetic browser automation passed in CI; RC3 browser automation, live eBay integration and physical printing still need verification. See the [release checklist](./RELEASE-CHECKLIST.md).
 
 The published source and project documentation are licensed under the [GNU General Public License v3.0 only](./LICENSE) (GPL-3.0-only).
 
