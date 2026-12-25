@@ -6,7 +6,7 @@
 - Construct the genuine owned blank document with native DOM nodes, restrictive CSP first, literal recipient text nodes and trusted userscript controller callbacks. Use static CSSOM or permitted stylesheet rules; no HTML string sink, inline executable script, alternate opener or new grant. Fail safely if ownership or styling cannot be verified.
 - Bind manager cache to exact native WindowProxy, Document, root and original control identities; reject replacement controls/documents even on about:blank.
 - Keep the native Copy element in its original parent. Insert a compact sibling action using an isolated existing wrapper or zero-height flex break to stay on the same row where space permits, without overlaying unrelated controls.
-- Preserve all prior print layout, sender, ID, country, declaration and local-image controls. All 30 local synthetic checks passed; 29 Chromium cases and real Vivaldi retest are pending.
+- Preserve all prior print layout, sender, ID, country, declaration and local-image controls. All 30 synthetic integration and 29 Chromium tests passed in [GitHub Actions](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51854141753); real Vivaldi retest remains pending.
 
 ## 1.4.0-rc.8 — experimental preview candidate
 

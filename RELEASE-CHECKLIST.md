@@ -22,7 +22,7 @@ The current candidate is an experimental source preview; it is not a stable rele
 - [x] Verify RC8 updated Chromium browser suite in clean CI ([passing CI run](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51850246911)).
 - [ ] Retest reported Vivaldi no-response behavior in a real userscript manager (Chrome comparison).
 - [x] RC9 about:blank DOM-only, native cache identities and original-parent Copy pairing synthetic checks.
-- [ ] Verify RC9 updated Chromium browser suite in clean CI.
+- [x] Verify all 29 RC9 Chromium browser cases in clean CI ([passing run](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51854141753)).
 - [ ] Retest permanent about:blank preview in a real Vivaldi workspace and verify the real adjacent buttons.
 - [ ] Verify actual userscript-manager storage permissions/cache lifecycle.
 - [ ] Confirm carrier requirements before using the optional unsigned declaration; never present it as verified official approval.
