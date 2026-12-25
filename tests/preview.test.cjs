@@ -523,9 +523,29 @@ test('legacy centered default migrates to Original while its saved calibration r
     assert.equal(await popup.locator('#layout').inputValue(), 'original');
     await expectNearMm(await readInline(popup, 'left'), 26);
     await expectNearMm(await readInline(popup, 'top'), 120);
-    await popup.locator('#layout').selectOption('general');
+    const layout = popup.locator('#layout');
+    await layout.evaluate(node => {
+        window.layoutChangeTrust = [];
+        node.addEventListener('change', event => window.layoutChangeTrust.push(event.isTrusted));
+    });
+    // Playwright selectOption dispatches a synthetic change. It may change
+    // the displayed layout but must never authorize privileged persistence.
+    await layout.selectOption('general');
     await assertXY(popup, 44, 66);
-    // Trusted control changes save automatically.
+    assert.equal(await page.evaluate(key => window.__gmCache[key], CACHE_KEY), undefined);
+    assert.deepEqual(await popup.evaluate(() => window.layoutChangeTrust), [false]);
+    await layout.selectOption('original');
+    // Actual native keyboard selection dispatches a trusted browser change.
+    await layout.focus();
+    await layout.press('End');
+    await layout.press('Tab');
+    assert.equal(await layout.inputValue(), 'general');
+    assert.equal((await popup.evaluate(() => window.layoutChangeTrust)).at(-1), true);
+    await assertXY(popup, 44, 66);
+    const saved = await page.evaluate(key => window.__gmCache[key], CACHE_KEY);
+    assert.equal(saved.preset, 'general');
+    assert.deepEqual(saved.placements, [{ paper: 'A4', preset: 'general', width: 210, height: 297, rotation: 0, x: 44, y: 66 }]);
+    assert.equal(await page.evaluate(() => localStorage.getItem('ebay-web-assistant:print-settings:v1')), null);
     await popup.close();
     const again = await openPopup(page);
     assert.equal(await again.locator('#layout').inputValue(), 'general');
