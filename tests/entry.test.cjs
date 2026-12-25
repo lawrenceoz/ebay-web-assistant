@@ -88,18 +88,20 @@ function syntheticEntry({ fields = defaultFields, second = null, phone = '0000 0
     return { calls, popup, click, copy, first, areas, unrelated, async html() { return calls.created.at(-1).text(); } };
 }
 
-function popupHarness(html, { saved } = {}) {
+const CACHE_KEY = 'ebay-web-assistant:remembered-settings:v2';
+function popupHarness(html, { saved, remember = false, gmStore = null, bind = true } = {}) {
     const ids = ['page', 'addresses', 'dragHandle', 'status', 'paper', 'paper-width', 'paper-height', 'font-size',
-        'rotation', 'layout', 'position-x', 'position-y', 'show-phone', 'phone-number', 'show-country', 'recipient-country', 'delivery-template', 'delivery-note', 'handling-template', 'handling-label',
+        'rotation', 'layout', 'position-x', 'position-y', 'show-phone', 'phone-number', 'show-id', 'show-country', 'recipient-country', 'delivery-template', 'delivery-note', 'handling-template', 'handling-label',
         'width-control', 'height-control', 'paper-rule', 'local-image', 'local-file',
-        'show-sender', 'sender-address', 'sender-label', 'sender-text', 'sender-input', 'save-sender', 'clear-sender', 'sender-cache-status', 'show-aviation', 'aviation-declaration',
-        'remove-image', 'save-settings', 'reset-position', 'print'];
+        'show-sender', 'sender-address', 'sender-label', 'sender-text', 'sender-input', 'remember-settings', 'clear-settings', 'calibration-state', 'sender-cache-status', 'show-aviation', 'aviation-declaration',
+        'remove-image', 'reset-position', 'print'];
     const e = Object.fromEntries(ids.map(id => [id, new Element({ id })]));
     const identifiers = [...html.matchAll(/<div class="ebay-identifier"[^>]*>(.*?)<\/div>/g)].map(match => {
         const element = new Element({ textContent: match[1] });
         element.matches['.phone-number, .hideable, .forsign, .ebay-identifier, .country-line'] = element;
         return element;
     });
+    e.addresses.lists['.ebay-identifier'] = identifiers;
     const streets = [...html.matchAll(/<div class="street-line">(.*?)<\/div>/g)].map(match => new Element({ textContent: match[1] }));
     const recipient = new Element({ textContent: html.match(/<div class="recipient">(.*?)<\/div>/)[1] });
     Object.assign(e['paper'], { value: 'A4' });
@@ -109,7 +111,9 @@ function popupHarness(html, { saved } = {}) {
     Object.assign(e.layout, { value: 'original' });
     e['show-sender'].checked = true; e['sender-address'].hidden = true;
     e['sender-label'].textContent = html.match(/<strong id="sender-label">(.*?)<\/strong>/)[1];
-    e['save-sender'].disabled = e['clear-sender'].disabled = true;
+    e['remember-settings'].checked = true; e['remember-settings'].disabled = e['clear-settings'].disabled = true;
+    e['calibration-state'].value = '[]';
+    e['show-id'].checked = true; e['show-id'].disabled = identifiers.length === 0;
     e['show-aviation'].checked = false; e['aviation-declaration'].hidden = true;
     Object.assign(e['show-phone'], { checked: false, disabled: /id="show-phone"[^>]*disabled/.test(html) });
     e['phone-number'].hidden = true;
@@ -151,11 +155,14 @@ function popupHarness(html, { saved } = {}) {
     const calls = { print: 0, confirm: 0, created: [], revoked: [] };
     window.print = () => calls.print++;
     window.confirm = () => { calls.confirm++; return true; };
-    let stored = typeof saved === 'string' ? saved : saved ? JSON.stringify(saved) : null;
+    const asNew = saved && typeof saved === 'object' && typeof saved.remember === 'boolean';
+    let legacyStored = !asNew && saved ? (typeof saved === 'string' ? saved : JSON.stringify(saved)) : null;
     const localStorage = {
-        getItem() { return stored; },
-        setItem(key, value) { assert.equal(key, 'ebay-web-assistant:print-settings:v1'); stored = value; }
+        getItem() { return legacyStored; },
+        setItem() { assert.fail('RC7 must never write page-origin settings'); },
+        removeItem(key) { assert.equal(key, 'ebay-web-assistant:print-settings:v1'); legacyStored = null; }
     };
+    document.defaultView = window; window.localStorage = localStorage;
     const sandbox = {
         window, document, Element, localStorage,
         getComputedStyle(el) { return { left: mm(el.style.left) * scale + 'px', top: mm(el.style.top) * scale + 'px' }; },
@@ -166,15 +173,22 @@ function popupHarness(html, { saved } = {}) {
     };
     const embedded = html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1];
     vm.runInNewContext(embedded, sandbox, { filename: 'generated-popup.js' });
-    return { e, window, document, calls, identifiers, streets, recipient, stored: () => JSON.parse(stored || '{}') };
+    const gm = gmStore || ((remember || saved !== undefined) ? new Map(asNew ? [[CACHE_KEY, saved]] : []) : null);
+    let managerEntry = null;
+    if (gm && bind) {
+        managerEntry = syntheticEntry({ gmStore: gm }); managerEntry.click();
+        managerEntry.popup.document = document; managerEntry.calls.intervals[1].fn();
+    }
+    return { e, window, document, calls, identifiers, streets, recipient, gm, managerEntry,
+        stored: () => JSON.parse(JSON.stringify(gm?.get(CACHE_KEY) || {})) };
 }
 
 function near(value, expected, tolerance = 0.15) {
     assert.ok(Math.abs(Number.parseFloat(value) - expected) <= tolerance, String(value) + ' is not close to ' + expected);
 }
 function original(e) { e.layout.value = 'original'; e.layout.fire('change'); }
-function setXY(e, x, y) {
-    e['position-x'].value = String(x); e['position-y'].value = String(y); e['position-y'].fire('change');
+function setXY(e, x, y, trusted = false) {
+    e['position-x'].value = String(x); e['position-y'].value = String(y); e['position-y'].fire('change', { isTrusted: trusted });
 }
 function assertXY(e, x, y) {
     near(e['position-x'].value, x); near(e['position-y'].value, y);
@@ -240,7 +254,7 @@ test('six fields without country retain company and street lines', async () => {
     entry.click(); const html = await entry.html();
     assert.match(html, /Example Co/); assert.match(html, /8 Sample Road/); assert.match(html, /Town, NSW 2000/);
 });
-test('validated recipient country is opt-in, collapses fully, preserves rotation and is never saved', async () => {
+test('validated recipient country is opt-in, collapses fully, preserves rotation and remembers only visibility', async () => {
     for (const country of ['Australia', ' aU ', 'AUSTRALIA', null]) {
         const fields = ['Example Recipient', '8 Sample Road', 'Town', 'NSW', '2000'];
         if (country !== null) fields.push(country);
@@ -248,27 +262,28 @@ test('validated recipient country is opt-in, collapses fully, preserves rotation
         assert.equal(entry.click(entry.first).prevented, true);
         const html = await entry.html();
         assert.match(html, /<div class="locality">Town, NSW 2000<\/div>\s*<div id="recipient-country" class="country-line" hidden>Australia<\/div>/);
-        const { e, stored } = popupHarness(html);
+        const { e, stored } = popupHarness(html, { remember: true });
         assert.equal(e['show-country'].checked, false);
         assert.equal(e['recipient-country'].hidden, true);
         assert.equal(e['recipient-country'].textContent, 'Australia');
         setXY(e, 30, 35);
         const baseline = e.addresses.getBoundingClientRect();
-        e['show-country'].checked = true; e['show-country'].fire('change');
+        e['show-country'].checked = true; e['show-country'].fire('change', { isTrusted: true });
         assert.equal(e['recipient-country'].hidden, false);
         assert.ok(e.addresses.getBoundingClientRect().width > baseline.width);
         assertXY(e, 30, 35);
-        e['save-settings'].fire('click');
-        assert.doesNotMatch(JSON.stringify(stored()), /country|Australia/i);
-        const next = popupHarness(html, { saved: JSON.stringify(stored()) }).e;
-        assert.equal(next['show-country'].checked, false);
-        assert.equal(next['recipient-country'].hidden, true);
+        assert.equal(stored().flags['show-country'], true);
+        assert.doesNotMatch(JSON.stringify(stored()), /Australia|Town|Example Recipient/);
+        const next = popupHarness(html, { saved: stored() }).e;
+        assert.equal(next['show-country'].checked, true);
+        assert.equal(next['recipient-country'].hidden, false);
         e['recipient-country'].matches['.phone-number, .hideable, .forsign, .ebay-identifier, .country-line'] = e['recipient-country'];
         const rightClick = event(e['recipient-country']); e.addresses.fire('contextmenu', rightClick);
         assert.equal(rightClick.prevented, true);
         assert.equal(e['show-country'].checked, false);
         assert.equal(e['recipient-country'].hidden, true);
         assert.equal(e.addresses.getBoundingClientRect().width, baseline.width);
+        assert.equal(stored().flags['show-country'], true); // right-click is per-print only
         assertXY(e, 30, 35);
         e['show-country'].checked = true; e['show-country'].fire('change');
         e['show-country'].checked = false; e['show-country'].fire('change');
@@ -337,7 +352,7 @@ test('successful popup Blob URL revoked after closure', () => {
 test('paper presets, custom range validation, save and reload generic settings', async () => {
     const entry = syntheticEntry(); entry.click();
     const html = await entry.html();
-    const { e, stored, calls } = popupHarness(html);
+    const { e, stored, calls } = popupHarness(html, { remember: true });
     for (const [paper, width, height] of [['DL', 220, 110], ['C6', 162, 114], ['C5', 229, 162], ['US10', 241.3, 104.8]]) {
         e.paper.value = paper; e.paper.fire('change');
         assert.equal(e.page.style.width, width + 'mm'); assert.equal(e.page.style.height, height + 'mm');
@@ -346,11 +361,11 @@ test('paper presets, custom range validation, save and reload generic settings',
     e.paper.value = 'custom'; e.paper.fire('change');
     e['paper-width'].value = '240'; e['paper-height'].value = '110'; e['font-size'].value = '12';
     e['paper-height'].fire('change');
-    setXY(e, 30, 25);
-    e['save-settings'].fire('click');
-    assert.deepEqual(stored(), { paper: 'custom', width: 240, height: 110, font: 12, preset: 'original', layoutVersion: 2, placement: { x: 30, y: 25, rotation: 0 } });
+    setXY(e, 30, 25, true);
+    assert.equal(stored().paper, 'custom'); assert.equal(stored().font, 12);
+    assert.deepEqual(stored().placements, [{ paper: 'custom', width: 240, height: 110, preset: 'original', x: 30, y: 25, rotation: 0 }]);
     const next = popupHarness(html, { saved: stored() });
-    assert.equal(next.e.page.style.width, '240mm'); assert.equal(next.e['font-size'].value, 12);
+    assert.equal(next.e.page.style.width, '240mm'); assert.equal(next.e['font-size'].value, '12');
     assertXY(next.e, 30, 25);
     e['paper-width'].value = '50'; e.print.fire('click');
     assert.equal(calls.print, 0); assert.match(e.status.textContent, /75–420 mm/);
@@ -395,19 +410,18 @@ test('local image requires opt-in and valid MIME/size, replacement preserves rot
     assert.equal(e['local-image'].hidden, true); assertXY(e, 30, 35);
     e['local-image'].naturalWidth = 40; e['local-image'].naturalHeight = 120;
     e['local-image'].onload(); assertXY(e, 30, 35);
-    e['save-settings'].fire('click'); assert.deepEqual(Object.keys(stored()).sort(), ['font', 'height', 'layoutVersion', 'paper', 'placement', 'preset', 'width']);
-    assert.deepEqual(Object.keys(stored().placement).sort(), ['rotation', 'x', 'y']);
+    assert.deepEqual(stored(), {}); // unavailable manager has no fallback
     e['remove-image'].fire('click'); assert.equal(e['local-image'].src, undefined);
     assertXY(e, 30, 35);
     assert.deepEqual(calls.revoked, ['blob:local-file', 'blob:local-file']);
 });
 
-test('optional phone and predefined wording are explicit per-preview opt-ins, no cross-order persistence', async () => {
+test('phone preference may persist, but predefined shipping instructions never persist', async () => {
     const entry = syntheticEntry(); entry.click(entry.first); const html = await entry.html();
     const { e, stored } = popupHarness(html, { saved: { paper: 'DL', font: 12, note: 'not a supported setting', phone: true, showPhone: true, handling: 'no-bend' } });
     assert.equal(e['delivery-note'].hidden, true); assert.equal(e['handling-label'].hidden, true); assert.equal(e['phone-number'].hidden, true);
     assert.equal(e.layout.value, 'original'); assert.equal(e.paper.value, 'DL');
-    e['show-phone'].checked = true; e['show-phone'].fire('change'); assert.equal(e['phone-number'].hidden, false);
+    e['show-phone'].checked = true; e['show-phone'].fire('change', { isTrusted: true }); assert.equal(e['phone-number'].hidden, false);
     e['delivery-template'].value = 'ring-bell'; e['delivery-template'].fire('change');
     assert.equal(e['delivery-note'].textContent, 'Please ring the bell'); assert.equal(e['delivery-note'].hidden, false);
     e['handling-template'].value = 'no-bend'; e['handling-template'].fire('change');
@@ -422,11 +436,10 @@ test('optional phone and predefined wording are explicit per-preview opt-ins, no
     e['delivery-template'].value = 'safe-place'; e['delivery-template'].fire('change');
     assert.equal(e['delivery-note'].textContent, 'Leave in mailbox or safe place if unattended');
     e['handling-template'].value = 'fragile'; e['handling-template'].fire('change');
-    e['save-settings'].fire('click');
-    assert.deepEqual(Object.keys(stored()).sort(), ['font', 'height', 'layoutVersion', 'paper', 'placement', 'preset', 'width']);
-    assert.ok(!JSON.stringify(stored()).includes('fragile'));
+    assert.equal(stored().flags['show-phone'], true);
+    assert.doesNotMatch(JSON.stringify(stored()), /fragile|safe-place|ring-bell/);
     const next = popupHarness(html, { saved: stored() }).e;
-    assert.equal(next['show-phone'].checked, false); assert.equal(next['delivery-note'].hidden, true); assert.equal(next['handling-label'].hidden, true);
+    assert.equal(next['show-phone'].checked, true); assert.equal(next['delivery-note'].hidden, true); assert.equal(next['handling-label'].hidden, true);
 });
 
 test('visible X/Y stay synchronized after rotation, manual positioning, content, font, drag, reset and print', async () => {
@@ -444,11 +457,11 @@ test('visible X/Y stay synchronized after rotation, manual positioning, content,
     e.dragHandle.fire('pointerdown', event(e.dragHandle, { button: 0, pointerId: 7, clientX: 100, clientY: 100 }));
     window.fire('pointermove', { pointerId: 7, clientX: 137.8, clientY: 118.9 });
     window.fire('pointerup', { pointerId: 7 }); assertXY(e, 40.5, 45.4);
-    e['save-settings'].fire('click'); assert.deepEqual(stored().placement, { x: 40.5, y: 45.4, rotation: 90 });
+    assert.deepEqual(stored(), {});
     e.print.fire('click'); assert.equal(calls.print, 1); assertXY(e, 40.5, 45.4);
-    setXY(e, 50, 50); e['reset-position'].fire('click'); assertXY(e, 40.5, 45.4);
+    setXY(e, 50, 50); e['reset-position'].fire('click'); near(e.addresses.style.left, 26); near(e.addresses.style.top, 70);
     e['position-x'].value = ''; e.print.fire('click'); assert.equal(calls.print, 1); assert.match(e.status.textContent, /Enter X and Y/);
-    e['position-x'].value = '999'; e['save-settings'].fire('click'); assert.deepEqual(stored().placement, { x: 40.5, y: 45.4, rotation: 90 });
+    e['position-x'].value = '999'; e['position-x'].fire('change'); assert.match(e.status.textContent, /Enter X and Y/);
     setXY(e, -10, 5); assert.match(e.status.textContent, /outside/);
     const other = syntheticEntry(); other.click();
     const opposite = popupHarness(await other.html(), { saved: stored() }).e;
@@ -468,7 +481,7 @@ test('malformed stored preferences and invalid types do not opt into content or 
 test('explicit identifier rows render below phone, hide independently and preserve other rows in rotated preview', async () => {
     const entry = syntheticEntry({ fields: ['Example Recipient', '  eBay: EXAMPLE-000  ', 'Example eBay: & Company', 'Unit 4', 'EBAY : EXAMPLE-001', '8 Sample Road', 'Exampleville', 'NSW', '2000', 'Australia'] });
     entry.click(entry.first); const html = await entry.html();
-    const { e, identifiers, streets, recipient, stored, document } = popupHarness(html);
+    const { e, identifiers, streets, recipient, stored, document } = popupHarness(html, { remember: true });
     assert.deepEqual(identifiers.map(row => row.textContent), ['eBay: EXAMPLE-000', 'EBAY : EXAMPLE-001']);
     assert.deepEqual(streets.map(row => row.textContent), ['Example eBay: &amp; Company', 'Unit 4', '8 Sample Road']);
     assert.ok(html.indexOf('id="phone-number"') < html.indexOf('class="ebay-identifier"'));
@@ -489,9 +502,13 @@ test('explicit identifier rows render below phone, hide independently and preser
         assert.equal(native.prevented, false); assert.equal(unrelated.hidden, false);
     }
     assertXY(e, 30, 35);
-    e['save-settings'].fire('click');
-    assert.deepEqual(Object.keys(stored()).sort(), ['font', 'height', 'layoutVersion', 'paper', 'placement', 'preset', 'width']);
     assert.doesNotMatch(JSON.stringify(stored()), /EXAMPLE-00|identifier|hidden/);
+    e['show-id'].checked = false; e['show-id'].fire('change', { isTrusted: true });
+    assert.ok(identifiers.every(row => row.hidden)); assertXY(e, 30, 35);
+    e['show-id'].checked = true; e['show-id'].fire('change', { isTrusted: true });
+    assert.ok(identifiers.every(row => !row.hidden)); assertXY(e, 30, 35);
+    e.addresses.fire('contextmenu', event(identifiers[0]));
+    assert.equal(stored().flags['show-id'], true);
     document.fire('keydown', { key: 'Escape' }); assert.equal(identifiers[0].hidden, true);
     const another = syntheticEntry({ fields: ['Example Recipient', 'eBaY: EXAMPLE-002', '8 Sample Road', 'Exampleville', 'NSW', '2000'], phone: '' });
     another.click(another.first);
@@ -548,9 +565,9 @@ test('legacy default centered preference migrates to Original without losing exp
     const legacy = { paper: 'A4', width: 210, height: 297, font: 16, preset: 'general', placement: { x: 44, y: 66, rotation: 0 } };
     const { e, stored } = popupHarness(html, { saved: legacy });
     assert.equal(e.layout.value, 'original'); near(e.addresses.style.left, 26); near(e.addresses.style.top, 120);
-    e.layout.value = 'general'; e.layout.fire('change');
+    e.layout.value = 'general'; e.layout.fire('change', { isTrusted: true });
     assertXY(e, 44, 66); // prior calibration still available on reselect
-    e['save-settings'].fire('click'); assert.equal(stored().layoutVersion, 2);
+    assert.equal(stored().preset, 'general');
     const selected = popupHarness(html, { saved: stored() }).e;
     assert.equal(selected.layout.value, 'general'); assertXY(selected, 44, 66);
 });
@@ -562,7 +579,7 @@ test('sender is checked by default but empty prints nothing, independent of rota
     const { e, calls, stored } = popupHarness(html);
     assert.equal(e['sender-label'].textContent, 'From:');
     assert.equal(e['show-sender'].checked, true); assert.equal(e['sender-address'].hidden, true);
-    assert.equal(e['save-sender'].disabled, true); assert.equal(e['clear-sender'].disabled, true); // no GM storage in this fixture
+    assert.equal(e['remember-settings'].disabled, true); assert.equal(e['clear-settings'].disabled, true); // no GM storage in this fixture
     const x = e['position-x'].value, y = e['position-y'].value;
     e['sender-input'].value = '  Example Sender  \r\nPO BOX 000\nEXAMPLE-文字 & <img src=x onerror=alert(1)>  ';
     e['sender-input'].fire('input');
@@ -586,64 +603,105 @@ test('sender is checked by default but empty prints nothing, independent of rota
     e.print.fire('click'); assert.equal(calls.print, 0);
     e['show-sender'].checked = false; e['show-sender'].fire('change');
     e.print.fire('click'); assert.equal(calls.print, 1);
-    e['save-settings'].fire('click');
-    assert.doesNotMatch(JSON.stringify(stored()), /sender|EXAMPLE|img src/);
+    assert.deepEqual(stored(), {});
 });
 
-test('sender manager-scoped cache is read only for exact ready popup; trusted save/clear and fresh preview, no localStorage fallback', async () => {
-    const key = 'ebay-web-assistant:sender-address:v1';
-    const gm = new Map([[key, 'Example Sender\nPO BOX 000']]);
+test('manager-scoped automatic settings: migrate safely, trusted updates only, recall, opt-out and clear', async () => {
+    const legacyKey = 'ebay-web-assistant:sender-address:v1';
+    const gm = new Map([[legacyKey, 'Example Sender\nPO BOX 000']]);
     const entry = syntheticEntry({ gmStore: gm }); entry.click();
-    const preview = popupHarness(await entry.html()); entry.popup.document = preview.document;
+    const preview = popupHarness(await entry.html(), { gmStore: gm, bind: false }); entry.popup.document = preview.document;
+    const e = preview.e;
     preview.document.URL = 'blob:unrelated';
-    entry.calls.intervals[1].fn();
-    assert.equal(entry.calls.gm.length, 0);
-    preview.document.URL = 'blob:synthetic-1';
-    entry.calls.intervals[1].fn();
-    assert.deepEqual(entry.calls.gm, [['get', key]]);
-    assert.equal(preview.e['sender-input'].value, 'Example Sender\nPO BOX 000');
-    assert.equal(preview.e['sender-address'].hidden, false);
-    assert.equal(preview.e['save-sender'].disabled, false);
-    preview.e['sender-input'].value = 'Example Return\nEXAMPLE-文字 & <img src=x>';
-    preview.e['sender-input'].fire('input');
-    preview.e['save-sender'].fire('click', { isTrusted: false });
-    assert.equal(gm.get(key), 'Example Sender\nPO BOX 000');
+    entry.calls.intervals[1].fn(); assert.equal(entry.calls.gm.length, 0);
+    preview.document.URL = 'blob:synthetic-1'; entry.calls.intervals[1].fn();
+    assert.equal(e['sender-input'].value, 'Example Sender\nPO BOX 000');
+    assert.equal(e['remember-settings'].checked, true); assert.equal(e['remember-settings'].disabled, false);
+    assert.equal(gm.has(CACHE_KEY), false); // recall alone is not a write
+    e['sender-input'].value = 'Example Return\nEXAMPLE-文字 & <img src=x>';
+    e['sender-input'].fire('input', { isTrusted: false });
+    assert.equal(gm.has(CACHE_KEY), false);
     preview.document.URL = 'blob:navigated-away';
-    preview.e['save-sender'].fire('click', { isTrusted: true });
-    assert.equal(gm.get(key), 'Example Sender\nPO BOX 000');
+    e['sender-input'].fire('input', { isTrusted: true }); assert.equal(gm.has(CACHE_KEY), false);
     preview.document.URL = 'blob:synthetic-1';
-    preview.e['save-sender'].fire('click', { isTrusted: true });
-    assert.equal(gm.get(key), 'Example Return\nEXAMPLE-文字 & <img src=x>');
-    preview.e['save-settings'].fire('click');
-    assert.doesNotMatch(JSON.stringify(preview.stored()), /sender|EXAMPLE|img src/);
-    // New popup loads the user's saved sender address; the display checkbox
-    // is independently default checked and never saved.
-    const again = syntheticEntry({ gmStore: gm }); again.click(again.first);
-    const next = popupHarness(await again.html()); again.popup.document = next.document;
-    again.calls.intervals[1].fn();
-    assert.equal(next.e['show-sender'].checked, true);
-    assert.equal(next.e['sender-text'].textContent, 'Example Return\nEXAMPLE-文字 & <img src=x>');
-    next.e['clear-sender'].fire('click', { isTrusted: false });
-    assert.equal(gm.has(key), true);
-    next.e['clear-sender'].fire('click', { isTrusted: true });
-    assert.equal(gm.has(key), false); assert.equal(next.e['sender-address'].hidden, true); assert.equal(next.e['sender-input'].value, '');
-    assert.ok(again.calls.gm.every(call => call[1] === key));
-    gm.set(key, { invalid: 'Example sender' });
-    const malformed = syntheticEntry({ gmStore: gm }); malformed.click();
-    const fallback = popupHarness(await malformed.html()); malformed.popup.document = fallback.document;
-    malformed.calls.intervals[1].fn();
-    assert.equal(fallback.e['sender-input'].value, '');
-    assert.equal(fallback.e['sender-address'].hidden, true);
+    e['sender-input'].fire('input', { isTrusted: true });
+    assert.equal(gm.get(CACHE_KEY).sender, 'Example Return\nEXAMPLE-文字 & <img src=x>'); assert.equal(gm.has(legacyKey), false);
+    e['show-country'].checked = true; e['show-country'].fire('change', { isTrusted: true });
+    e['show-phone'].checked = true; e['show-phone'].fire('change', { isTrusted: true });
+    e['show-aviation'].checked = true; e['show-aviation'].fire('change', { isTrusted: true });
+    e['delivery-template'].value = 'safe-place'; e['delivery-template'].fire('change', { isTrusted: true });
+    e['paper'].value = 'C5'; e['paper'].fire('change', { isTrusted: true });
+    setXY(e, 30, 35, true);
+    const saved = JSON.parse(JSON.stringify(gm.get(CACHE_KEY)));
+    assert.deepEqual(Object.keys(saved).sort(), ['flags', 'font', 'height', 'paper', 'placements', 'preset', 'remember', 'revision', 'sender', 'width']);
+    assert.deepEqual(saved.placements, [{ paper: 'C5', preset: 'original', width: 229, height: 162, rotation: 0, x: 30, y: 35 }]);
+    assert.doesNotMatch(JSON.stringify(saved), /safe-place|Australia|Example McName|0000 000 000/);
+    const next = popupHarness(await entry.html(), { gmStore: gm });
+    assert.equal(next.e['sender-text'].textContent, saved.sender);
+    assert.equal(next.e['show-country'].checked, true); assert.equal(next.e['show-phone'].checked, true); assert.equal(next.e['show-aviation'].checked, true);
+    assert.equal(next.e['delivery-template'].value, 'none'); assertXY(next.e, 30, 35);
+    // No recipient or synthetic input may be written through the cache.
+    next.e['sender-input'].value = 'Synthetic fake event'; next.e['sender-input'].fire('input', { isTrusted: false });
+    next.e['font-size'].value = '15'; next.e['font-size'].fire('change', { isTrusted: true });
+    assert.equal(gm.get(CACHE_KEY).sender, saved.sender);
+    const earlier = popupHarness(await entry.html(), { gmStore: gm });
+    next.e['clear-settings'].fire('click', { isTrusted: false }); assert.equal(gm.get(CACHE_KEY).remember, true);
+    next.e['remember-settings'].checked = false; next.e['remember-settings'].fire('change', { isTrusted: true });
+    assert.deepEqual(JSON.parse(JSON.stringify(gm.get(CACHE_KEY))), { remember: false });
+    next.e['sender-input'].value = 'Example Current Only'; next.e['sender-input'].fire('input', { isTrusted: true });
+    assert.deepEqual(JSON.parse(JSON.stringify(gm.get(CACHE_KEY))), { remember: false });
+    e['font-size'].value = '17'; e['font-size'].fire('change', { isTrusted: true }); // stale open popup cannot revive cache
+    assert.deepEqual(JSON.parse(JSON.stringify(gm.get(CACHE_KEY))), { remember: false });
+    const off = popupHarness(await entry.html(), { gmStore: gm });
+    assert.equal(off.e['remember-settings'].checked, false); assert.equal(off.e['sender-input'].value, ''); assert.equal(off.e.paper.value, 'A4');
+    off.e['sender-input'].value = 'Example New Sender'; off.e['sender-input'].fire('input', { isTrusted: true });
+    off.e['remember-settings'].checked = true; off.e['remember-settings'].fire('change', { isTrusted: true });
+    assert.equal(gm.get(CACHE_KEY).sender, 'Example New Sender');
+    const newRevision = gm.get(CACHE_KEY).revision;
+    earlier.e['font-size'].value = '22'; earlier.e['font-size'].fire('change', { isTrusted: true });
+    assert.equal(gm.get(CACHE_KEY).sender, 'Example New Sender');
+    assert.equal(gm.get(CACHE_KEY).revision, newRevision);
+    assert.equal(earlier.e['remember-settings'].checked, false);
+    earlier.e['clear-settings'].fire('click', { isTrusted: true }); // explicit privacy action works even on stale preview
+    assert.deepEqual(JSON.parse(JSON.stringify(gm.get(CACHE_KEY))), { remember: false });
+
+    off.e['clear-settings'].fire('click', { isTrusted: true });
+    assert.deepEqual(JSON.parse(JSON.stringify(gm.get(CACHE_KEY))), { remember: false });
+    assert.equal(off.e['sender-input'].value, 'Example New Sender'); assert.equal(off.e['remember-settings'].checked, false);
     assert.doesNotMatch(source, /\bpostMessage\s*\(/);
 });
 
+test('trusted drag calibrates only the current orientation and malformed manager settings fail safe', async () => {
+    const entry = syntheticEntry(); entry.click(entry.first);
+    const { e, window, gm, stored } = popupHarness(await entry.html(), { remember: true });
+    e['show-country'].checked = true; e['show-country'].fire('change', { isTrusted: true });
+    assert.deepEqual(stored().placements, []); // no accidental original position calibration
+    setXY(e, 30, 40, true);
+    e.dragHandle.fire('pointerdown', event(e.dragHandle, { isTrusted: true, button: 0, pointerId: 7, clientX: 100, clientY: 100 }));
+    window.fire('pointermove', { isTrusted: true, pointerId: 7, clientX: 137.8, clientY: 118.9 });
+    window.fire('pointerup', { isTrusted: true, pointerId: 7 });
+    assertXY(e, 40, 45);
+    assert.deepEqual(stored().placements, [{paper:'A4',preset:'original',width:210,height:297,rotation:90,x:40,y:45}]);
+    const normal = syntheticEntry(); normal.click();
+    const next = popupHarness(await normal.html(), { gmStore: gm });
+    assert.equal(next.e.rotation.value, '0'); near(next.e.addresses.style.left, 26); near(next.e.addresses.style.top, 120);
+    setXY(next.e, 24, 50, true);
+    assert.equal(next.stored().placements.length, 2);
+    const rotated = popupHarness(await entry.html(), { gmStore: gm });
+    assert.equal(rotated.e.rotation.value, '90'); assertXY(rotated.e, 40, 45);
+    const corrupted = new Map([[CACHE_KEY, { remember: true, paper:'__proto__', font: '99', sender: { address: 'fake' },
+        flags: {'show-phone': 'true', 'show-aviation': 1}, placements: [{paper:'A4',preset:'original',width:210,height:297,rotation:90,x:900,y:null}], buyer:'FAKE' }]]);
+    const invalid = popupHarness(await entry.html(), { gmStore: corrupted }).e;
+    assert.equal(invalid['sender-input'].value, ''); assert.equal(invalid['show-phone'].checked, false);
+    assert.equal(invalid['show-aviation'].checked, false); assert.equal(invalid.paper.value, 'A4'); near(invalid.addresses.style.left, 26);
+});
 test('unsigned code-only aviation declaration is opt-in and removable without network or placement drift', async () => {
     const entry = syntheticEntry(); entry.click(entry.first); const html = await entry.html();
     assert.match(html, /viewBox="0 0 391 146"/);
     assert.match(html, /Aviation Security and Dangerous Goods Declaration\*/);
     assert.match(html, /<text[^>]*>Sign here:<\/text>/);
     assert.match(html, /stroke-dasharray="5 2.5"/);
-    assert.match(html, /<g id="signing-hand-icon" transform="translate\(342 24\)" fill="black"[^>]*>\s*<path d="M3 36\.8[\s\S]*? Z"\/>/);
+    assert.match(html, /<g id="signing-hand-icon" transform="matrix\(1 0 0 0\.97 342 25\.15\)" fill="black"[^>]*>\s*<path d="M3 36\.8[\s\S]*? Z"\/>/);
     assert.deepEqual([...html.matchAll(/<tspan x="3" y="(\d+)">([^<]*)<\/tspan>/g)].map(m => [Number(m[1]), m[2]]), [
         [78, '*I, the sender, acknowledge that this article may be carried'],
         [90, 'by air and will be subject to aviation security and clearing'],
@@ -665,5 +723,5 @@ test('unsigned code-only aviation declaration is opt-in and removable without ne
     const rightClick = event(e['aviation-declaration']); e.addresses.fire('contextmenu', rightClick);
     assert.equal(rightClick.prevented, true); assert.equal(e['show-aviation'].checked, false);
     assert.equal(e['aviation-declaration'].hidden, true); assertXY(e, 30, 35);
-    e['save-settings'].fire('click'); assert.doesNotMatch(JSON.stringify(stored()), /aviation|declaration/);
+    assert.deepEqual(stored(), {});
 });

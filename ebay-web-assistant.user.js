@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         eBay Web Assistant
 // @namespace    urn:ebay-web-assistant:lawrenceoz
-// @version      1.4.0-rc.6
+// @version      1.4.0-rc.7
 // @description  Local shipping-address print previews for eBay Australia.
 // @author       LawrenceOZ
 // @license      GPL-3.0-only
@@ -21,7 +21,9 @@
 
     const FIELDS = '.tooltip__host.clickable';
     const COPY_BUTTON = 'button[aria-label="Copy address to clipboard."]';
-    const SENDER_CACHE_KEY = 'ebay-web-assistant:sender-address:v1';
+    const SENDER_CACHE_KEY = 'ebay-web-assistant:sender-address:v1'; // legacy migration only
+    const SETTINGS_CACHE_KEY = 'ebay-web-assistant:remembered-settings:v2';
+    const LEGACY_LAYOUT_KEY = 'ebay-web-assistant:print-settings:v1';
     const AU_STATES = {
         'new south wales': 'NSW', nsw: 'NSW',
         victoria: 'VIC', vic: 'VIC',
@@ -152,10 +154,18 @@ html, body { margin: 0; padding: 0; font-family: Arial, sans-serif; }
 body { background: #ddd; color: #111; }
 .toolbar { position: sticky; top: 0; z-index: 5; background: #fff; box-shadow: 0 1px 4px #777; padding: 10px 12px; max-height: 50vh; overflow: auto; }
 .toolbar h1 { font-size: 17px; margin: 0 0 8px; }
-.controls { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; }
-.control { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+.controls { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); }
+.control-group { min-width: 0; margin: 0; padding: 7px 9px 9px; border: 1px solid #ccc; border-radius: 6px; }
+.control-group legend { font-weight: bold; font-size: 13px; padding: 0 5px; }
+.group-items { display: flex; gap: 7px 10px; flex-wrap: wrap; align-items: end; }
+.check { display: inline-flex; gap: 4px; align-items: center; font-size: 13px; min-height: 28px; }
+.check input { margin: 0; }
+.action-primary { background: #1758a8; color: white; border: 1px solid #1758a8; border-radius: 4px; padding: 5px 18px; }
+.control { display: flex; flex-direction: column; gap: 3px; font-size: 12px; min-width: 0; max-width: 100%; }
 .control select, .control input, .control button, .control textarea, .action { font: 14px Arial, sans-serif; min-height: 30px; }
-#sender-input { width: 240px; resize: vertical; }
+#sender-input { width: min(100%, 300px); resize: vertical; }
+.sender-control { width: 100%; }
+.control select { min-width: 0; max-width: 100%; }
 #sender-cache-status { font-size: 12px; color: #444; margin: 5px 0 0; }
 input[type=number] { width: 80px; }
 input[type=file] { max-width: 250px; }
@@ -191,6 +201,7 @@ input[type=file] { max-width: 250px; }
     <section class="toolbar">
         <h1>eBay Web Assistant · Print preview</h1>
         <div class="controls">
+          <fieldset class="control-group"><legend>Paper and layout</legend><div class="group-items">
             <label class="control" for="paper">Paper
                 <select id="paper">
                     <option value="A4">A4 · 210 × 297 mm</option>
@@ -225,20 +236,12 @@ input[type=file] { max-width: 250px; }
             <label class="control" for="position-y">Y · from top (mm)
                 <input id="position-y" type="number" min="-420" max="420" step="0.1" value="0">
             </label>
-            <label class="control" for="show-sender">Sender address on print
-                <input id="show-sender" type="checkbox" checked>
-            </label>
-            <label class="control" for="sender-input">Sender / return address (not recipient)
-                <textarea id="sender-input" rows="3" autocomplete="off" spellcheck="false" placeholder="Enter your sender address"></textarea>
-            </label>
-            <button id="save-sender" class="action" type="button" disabled>Remember sender address</button>
-            <button id="clear-sender" class="action" type="button" disabled>Clear saved sender</button>
-            <label class="control" for="show-country">Recipient country on this print
-                <input id="show-country" type="checkbox">
-            </label>
-            <label class="control" for="show-phone">Phone on this print
-                <input id="show-phone" type="checkbox" ${data.phone ? '' : 'disabled'}>
-            </label>
+          </div></fieldset>
+          <fieldset class="control-group"><legend>Printed address details</legend><div class="group-items">
+            <label class="check" for="show-id"><input id="show-id" type="checkbox" checked ${data.identifiers.length ? '' : 'disabled'}> eBay ID</label>
+            <label class="check" for="show-country"><input id="show-country" type="checkbox"> Country</label>
+            <label class="check" for="show-phone"><input id="show-phone" type="checkbox" ${data.phone ? '' : 'disabled'}> Phone</label>
+            <label class="check" for="show-aviation"><input id="show-aviation" type="checkbox"> Aviation declaration (unsigned)</label>
             <label class="control" for="delivery-template">Delivery note (optional)
                 <select id="delivery-template">
                     <option value="none">None</option>
@@ -255,19 +258,27 @@ input[type=file] { max-width: 250px; }
                     <option value="fragile">Fragile</option>
                 </select>
             </label>
-            <label class="control" for="show-aviation">Aviation declaration (unsigned)
-                <input id="show-aviation" type="checkbox">
-            </label>
             <label class="control" for="local-file">Optional local image
                 <input id="local-file" type="file" accept="image/png,image/jpeg,image/webp">
             </label>
             <button id="remove-image" class="action" type="button" hidden>Remove image</button>
-            <button id="save-settings" class="action" type="button">Save layout</button>
+          </div></fieldset>
+          <fieldset class="control-group"><legend>Sender / return address</legend><div class="group-items">
+            <label class="check" for="show-sender"><input id="show-sender" type="checkbox" checked> Show sender</label>
+            <label class="control sender-control" for="sender-input">Your own sender address (not the recipient)
+                <textarea id="sender-input" rows="3" autocomplete="off" spellcheck="false" placeholder="Enter your sender address"></textarea>
+            </label>
+          </div></fieldset>
+          <fieldset class="control-group"><legend>Settings and print</legend><div class="group-items">
+            <label class="check" for="remember-settings"><input id="remember-settings" type="checkbox" checked disabled> Remember settings</label>
+            <button id="clear-settings" class="action" type="button" disabled>Clear saved settings</button>
             <button id="reset-position" class="action" type="button">Reset position</button>
-            <button id="print" class="action" type="button">Print</button>
+            <button id="print" class="action action-primary" type="button">Print</button>
+            <input id="calibration-state" type="hidden" value="[]">
+          </div></fieldset>
         </div>
-        <p class="help">Original uses the original recipient offsets; double-click to center on the normal/rotated axis, then double-click again to restore; Esc resets. X/Y measure the visible recipient block. The optional sender includes a From: label and starts 10 mm from the top and left; only remember your own sender address on a trusted browser and verify recalled text is current. Country, phone, note, handling label, declaration and image start off for every print. Verify carrier requirements before using the unsigned aviation declaration, and sign it yourself only when truthful. Right-click an optional printed item to hide it. Save layout stores generic geometry only. Confirm the preview and printer margins before printing.</p>
-        <p id="sender-cache-status" role="status" aria-live="polite">Sender recall requires userscript-manager storage. The preview works without caching if it is unavailable.</p>
+        <p class="help">Remember settings saves paper, font, layout, deliberate X/Y adjustments, address display preferences and your own sender address in your userscript manager. It never saves buyer details, individual hidden ID rows, delivery/handling choices or local images. Verify recalled settings and sender before printing; check your manager's sync settings. Turn Remember off or clear saved settings to erase the cache. Re-enabling saves the sender text currently shown in the input. Double-click to center, then again to restore; Esc resets. Right-click an optional printed item to hide it. Verify carrier requirements before using the unsigned declaration and sign it yourself only when truthful.</p>
+        <p id="sender-cache-status" role="status" aria-live="polite">Remember settings needs userscript-manager storage; printing works without it.</p>
         <p id="status" role="status" aria-live="polite"></p>
     </section>
     <main id="preview">
@@ -289,8 +300,8 @@ input[type=file] { max-width: 250px; }
                         <g font-family="Arial, Helvetica, sans-serif" font-weight="normal" fill="black">
                             <text x="3" y="15" font-size="12" font-weight="bold">Aviation Security and Dangerous Goods Declaration*</text>
                             <text x="3" y="60" font-size="12" font-weight="bold">Sign here:</text>
-                            <line x1="68" y1="61" x2="344" y2="61" stroke="black" stroke-width="1.3" stroke-dasharray="5 2.5"/>
-                            <g id="signing-hand-icon" transform="translate(342 24)" fill="black" aria-hidden="true">
+                            <line x1="73" y1="61" x2="344" y2="61" stroke="black" stroke-width="1.3" stroke-dasharray="5 2.5"/>
+                            <g id="signing-hand-icon" transform="matrix(1 0 0 0.97 342 25.15)" fill="black" aria-hidden="true">
                                 <path d="M3 36.8 C4.2 33 6.3 29.1 10.9 25.4 L21.8 16.4
                                     L17.4 17.2 L8.4 24.9 Q5.3 27 4.1 24.6 Q3.4 22.5 6.3 19.1
                                     L12.1 12.4 Q14.5 10.1 19.7 8.5 L22.4 7 Q25.2 5.7 30.2 9
@@ -328,7 +339,6 @@ input[type=file] { max-width: 250px; }
         'use strict';
         const $ = id => document.getElementById(id);
         const page = $('page'), block = $('addresses'), handle = $('dragHandle');
-        const storageKey = 'ebay-web-assistant:print-settings:v1';
         const sizes = { A4: [210, 297], DL: [220, 110], C6: [162, 114], C5: [229, 162], US10: [241.3, 104.8] };
         const allowedImages = new Set(['image/png', 'image/jpeg', 'image/webp']);
         // Fixed, plain-text options. Never accept arbitrary HTML or save
@@ -343,7 +353,7 @@ input[type=file] { max-width: 250px; }
         const status = $('status');
         let width = 210, height = 297, rotation = 0, startX = 0, startY = 0;
         let startOrigin = null;
-        let centered = false, dragging = false, imageUrl = null, savedCalibration = null;
+        let centered = false, dragging = false, imageUrl = null, savedCalibrations = [];
         const round = n => Math.round(n * 10) / 10;
         const valid = (n, min, max) => Number.isFinite(n) && n >= min && n <= max;
         const validPreset = value => value === 'general' || value === 'original';
@@ -440,6 +450,8 @@ input[type=file] { max-width: 250px; }
         }
         function setStartingPosition(paper, preset) {
             startOrigin = null;
+            const savedCalibration = savedCalibrations.find(item => item.rotation === rotation && item.paper === paper &&
+                item.preset === preset && item.width === width && item.height === height);
             if (savedCalibration && savedCalibration.paper === paper && savedCalibration.preset === preset &&
                 savedCalibration.width === width && savedCalibration.height === height && savedCalibration.rotation === rotation) {
                 moveToVisible(savedCalibration.x, savedCalibration.y);
@@ -485,58 +497,17 @@ input[type=file] { max-width: 250px; }
             return true;
         }
 
-        function loadSettings() {
+        // This DOM field conveys generic, validated calibration only to the
+        // unprivileged preview. It has no storage access or privileged callback.
+        function applyCalibrations() {
             try {
-                const saved = JSON.parse(localStorage.getItem(storageKey) || '{}');
-                if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return;
-                // Migrate old paper/font safely; never infer note or phone
-                // consent even if unknown fields are present in stored JSON.
-                if (validPaper(saved.paper)) $('paper').value = saved.paper;
-                if (valid(saved.width, 75, 420)) $('paper-width').value = saved.width;
-                if (valid(saved.height, 75, 420)) $('paper-height').value = saved.height;
-                if (valid(saved.font, 8, 30)) $('font-size').value = saved.font;
-                // Centered was the old default, so a legacy stored general
-                // preset is not evidence that it was explicitly selected.
-                // Keep its calibration available when the seller chooses it,
-                // but start with Original unless a new explicit save exists.
-                if (saved.preset === 'original' || (saved.layoutVersion === 2 && validPreset(saved.preset))) {
-                    $('layout').value = saved.preset;
-                }
-                if (validPaper(saved.paper) && validPreset(saved.preset) &&
-                    valid(saved.width, 75, 420) && valid(saved.height, 75, 420) &&
-                    saved.placement && [0, 90].includes(saved.placement.rotation) &&
-                    validCoordinate(saved.placement.x) && validCoordinate(saved.placement.y)) {
-                    savedCalibration = {
-                        paper: saved.paper, preset: saved.preset, width: round(saved.width), height: round(saved.height),
-                        rotation: saved.placement.rotation, x: round(saved.placement.x), y: round(saved.placement.y)
-                    };
-                }
-            } catch (_) { /* Preview must still work if storage is unavailable. */ }
+                const items = JSON.parse($('calibration-state').value);
+                savedCalibrations = Array.isArray(items) ? items.filter(item => item && validPaper(item.paper) &&
+                    validPreset(item.preset) && valid(item.width, 75, 420) && valid(item.height, 75, 420) &&
+                    [0, 90].includes(item.rotation) && validCoordinate(item.x) && validCoordinate(item.y)).slice(0, 2) : [];
+            } catch (_) { savedCalibrations = []; }
+            applyPaper();
         }
-        function saveSettings() {
-            const position = typedPosition();
-            if (!position || !applyPaper({ reset: false })) return;
-            moveToVisible(position.x, position.y);
-            const preset = validPreset($('layout').value) ? $('layout').value : 'original';
-            const paper = $('paper').value;
-            try {
-                // Whitelist generic numbers and layout enums ONLY. The per-print
-                // phone, note/label selections and image are never persisted.
-                localStorage.setItem(storageKey, JSON.stringify({
-                    paper, width, height, font: Number($('font-size').value), preset, layoutVersion: 2,
-                    placement: { x: position.x, y: position.y, rotation }
-                }));
-                savedCalibration = { paper, preset, width, height, rotation, ...position };
-                ({ x: startX, y: startY } = visiblePosition());
-                startOrigin = null;
-                centered = false;
-                if (!geometryWarning()) message('Paper, font and placement saved for this orientation on this browser.');
-                else checkBounds();
-            } catch (_) {
-                message('Settings could not be saved in this browser; printing still works.', true);
-            }
-        }
-
         function preservePlacement(mutate) {
             const previous = visiblePosition();
             mutate();
@@ -551,6 +522,11 @@ input[type=file] { max-width: 250px; }
             preservePlacement(() => {
                 target.textContent = wording;
                 target.hidden = !wording;
+            });
+        }
+        function applyIdentifiers() {
+            preservePlacement(() => {
+                for (const row of block.querySelectorAll('.ebay-identifier')) row.hidden = !$('show-id').checked;
             });
         }
         function applyCountry() {
@@ -589,6 +565,7 @@ input[type=file] { max-width: 250px; }
 
         $('delivery-template').addEventListener('change', () => applyTemplate('delivery-template', 'delivery-note', deliveryTemplates));
         $('handling-template').addEventListener('change', () => applyTemplate('handling-template', 'handling-label', handlingTemplates));
+        $('show-id').addEventListener('change', applyIdentifiers);
         $('show-country').addEventListener('change', applyCountry);
         $('show-phone').addEventListener('change', applyPhone);
 
@@ -696,7 +673,7 @@ input[type=file] { max-width: 250px; }
         ['paper', 'paper-width', 'paper-height', 'rotation', 'layout'].forEach(id => $(id).addEventListener('change', () => applyPaper()));
         ['position-x', 'position-y'].forEach(id => $(id).addEventListener('change', applyTypedPosition));
         $('font-size').addEventListener('change', () => applyPaper({ reset: false }));
-        $('save-settings').addEventListener('click', saveSettings);
+        $('calibration-state').addEventListener('change', applyCalibrations);
         $('reset-position').addEventListener('click', restore);
         $('print').addEventListener('click', () => {
             const position = typedPosition();
@@ -709,9 +686,8 @@ input[type=file] { max-width: 250px; }
         window.addEventListener('beforeprint', checkBounds);
         document.addEventListener('DOMContentLoaded', checkBounds, { once: true });
         $('rotation').value = page.dataset.initialRotation;
-        loadSettings();
-        // Per-print country, phone, label, note and image start off, even when migrating settings.
-        // Explicit eBay identifier rows remain visible until individually hidden.
+        // Defaults before manager-scoped preferences are recalled.
+        $('show-id').checked = true;
         $('show-country').checked = false;
         $('show-phone').checked = false;
         $('show-sender').checked = true;
@@ -719,6 +695,7 @@ input[type=file] { max-width: 250px; }
         $('delivery-template').value = $('handling-template').value = 'none';
         applyTemplate('delivery-template', 'delivery-note', deliveryTemplates);
         applyTemplate('handling-template', 'handling-label', handlingTemplates);
+        applyIdentifiers();
         applyCountry();
         applyPhone();
         applyPaper();
@@ -726,67 +703,227 @@ input[type=file] { max-width: 250px; }
         document.documentElement.dataset.senderReady = 'true';
     }
 
-    // Sender cache uses the userscript manager's own storage, never the
-    // page-origin localStorage. Bind directly to the exact popup document;
-    // do not expose a cross-window message or privileged global function.
-    function senderCacheAvailable() {
+    // The privileged userscript alone owns the cache. The popup can display
+    // recalled values, but no synthetic DOM event can authorize a GM write.
+    function settingsCacheAvailable() {
         return typeof GM_getValue === 'function' && typeof GM_setValue === 'function' && typeof GM_deleteValue === 'function';
     }
 
-    function bindSenderCache(popup, blobUrl) {
+    function bindSettingsCache(popup, blobUrl) {
         let doc;
         try {
             doc = popup.document;
             if (doc.URL !== blobUrl || doc.documentElement?.dataset.senderReady !== 'true') return false;
         } catch (_) { return false; }
-        const input = doc.getElementById('sender-input'), save = doc.getElementById('save-sender');
-        const clear = doc.getElementById('clear-sender'), status = doc.getElementById('sender-cache-status');
-        if (!input || !save || !clear || !status) return false;
-        const notifyInput = () => {
-            const event = doc.createEvent('Event');
-            event.initEvent('input', true, false);
-            input.dispatchEvent(event);
-        };
-        try {
-            const cached = normalizeSenderAddress(GM_getValue(SENDER_CACHE_KEY, ''));
-            if (cached && !input.value.trim()) {
-                input.value = cached;
-                notifyInput();
-            }
-            status.textContent = 'Sender cache is ready. Remember only your own sender address in this userscript manager.';
-        } catch (_) {
-            status.textContent = 'Saved sender address could not be read. You may still enter it for this print.';
+        const $ = id => doc.getElementById(id);
+        const remember = $('remember-settings'), clear = $('clear-settings'), status = $('sender-cache-status');
+        const input = $('sender-input'), calibration = $('calibration-state');
+        if (!remember || !clear || !status || !input || !calibration) return false;
+        const sizes = { A4: [210, 297], DL: [220, 110], C6: [162, 114], C5: [229, 162], US10: [241.3, 104.8] };
+        const flags = { 'show-id': true, 'show-sender': true, 'show-country': false, 'show-phone': false, 'show-aviation': false };
+        const round = n => Math.round(n * 10) / 10;
+        const bounded = (n, min, max) => typeof n === 'number' && Number.isFinite(n) && n >= min && n <= max;
+        const paperOK = n => typeof n === 'string' && (Object.hasOwn(sizes, n) || n === 'custom');
+        const presetOK = n => n === 'original' || n === 'general';
+        const fresh = () => ({ remember: true, paper: 'A4', width: 210, height: 297, font: 16,
+            preset: 'original', placements: [], flags: { ...flags }, sender: '' });
+        function placement(value) {
+            if (!value || !paperOK(value.paper) || !presetOK(value.preset) ||
+                !bounded(value.width, 75, 420) || !bounded(value.height, 75, 420) ||
+                ![0, 90].includes(value.rotation) || !bounded(value.x, -420, 420) || !bounded(value.y, -420, 420)) return null;
+            return { paper: value.paper, preset: value.preset, width: round(value.width), height: round(value.height),
+                rotation: value.rotation, x: round(value.x), y: round(value.y) };
         }
-        save.disabled = clear.disabled = false;
+        function sanitize(raw, legacy = false) {
+            const result = fresh();
+            if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return result;
+            if (!legacy && raw.remember === false) { result.remember = false; return result; }
+            if (paperOK(raw.paper)) result.paper = raw.paper;
+            if (result.paper === 'custom') {
+                if (bounded(raw.width, 75, 420)) result.width = round(raw.width);
+                if (bounded(raw.height, 75, 420)) result.height = round(raw.height);
+            } else [result.width, result.height] = sizes[result.paper];
+            if (bounded(raw.font, 8, 30)) result.font = raw.font;
+            if (presetOK(raw.preset) && (!legacy || raw.preset === 'original' || raw.layoutVersion === 2)) result.preset = raw.preset;
+            const candidates = legacy ? [raw.placement && { paper: raw.paper, preset: raw.preset,
+                width: raw.width, height: raw.height, rotation: raw.placement.rotation, x: raw.placement.x, y: raw.placement.y }] :
+                Array.isArray(raw.placements) ? raw.placements.slice(0, 2) : [];
+            for (const candidate of candidates) {
+                const item = placement(candidate);
+                if (item && !result.placements.some(existing => existing.rotation === item.rotation)) result.placements.push(item);
+            }
+            if (!legacy) {
+                for (const id of Object.keys(flags)) if (typeof raw.flags?.[id] === 'boolean') result.flags[id] = raw.flags[id];
+                result.sender = normalizeSenderAddress(raw.sender) || '';
+            }
+            return result;
+        }
+        const emit = (el, type = 'change') => {
+            const event = doc.createEvent('Event'); event.initEvent(type, true, false); el.dispatchEvent(event);
+        };
         const trustedCurrent = event => {
             if (!event.isTrusted || popup.closed) return false;
-            try { return popup.document === doc && doc.URL === blobUrl; }
+            try { return popup.document === doc && doc.URL === blobUrl && doc.documentElement?.dataset.senderReady === 'true'; }
             catch (_) { return false; }
         };
-        save.addEventListener('click', event => {
-            if (!trustedCurrent(event)) return;
-            const address = normalizeSenderAddress(input.value);
-            if (!address) { status.textContent = 'Enter a valid sender address, or use Clear saved sender.'; return; }
-            try {
-                GM_setValue(SENDER_CACHE_KEY, address);
-                input.value = address;
-                notifyInput();
-                status.textContent = 'Sender address remembered in this userscript manager.';
-            } catch (_) {
-                status.textContent = 'Sender address could not be remembered; this preview is unchanged.';
+        let config = fresh();
+        // A fresh revision token means even an identical re-enabled cache is
+        // distinguishable from an earlier open preview. This is not a user ID.
+        function stamp(record) {
+            if (!record) return 'absent';
+            if (record.remember === false) return 'off';
+            if (typeof record.revision === 'string' && /^[0-9a-f]{32}$/.test(record.revision)) return 'revision:' + record.revision;
+            return 'legacy:' + JSON.stringify(sanitize(record));
+        }
+        let cacheReadable = true, lastSeen = null;
+        try {
+            const existing = GM_getValue(SETTINGS_CACHE_KEY, null);
+            lastSeen = stamp(existing);
+            if (existing !== null && existing !== undefined) config = sanitize(existing);
+            else {
+                // Read legacy generic preferences only when the new manager
+                // record is absent. No writes to page-origin storage.
+                try { config = sanitize(JSON.parse(doc.defaultView.localStorage.getItem(LEGACY_LAYOUT_KEY) || '{}'), true); } catch (_) {}
+                config.sender = normalizeSenderAddress(GM_getValue(SENDER_CACHE_KEY, '')) || '';
             }
-        });
-        clear.addEventListener('click', event => {
-            if (!trustedCurrent(event)) return;
-            input.value = '';
-            notifyInput();
-            try {
-                GM_deleteValue(SENDER_CACHE_KEY);
-                status.textContent = 'Saved sender address cleared.';
-            } catch (_) {
-                status.textContent = 'Could not clear the saved cache. Clear this script’s storage in your userscript manager.';
+        } catch (_) { cacheReadable = false; config = fresh(); }
+        const applyCalibration = () => { calibration.value = JSON.stringify(config.placements); emit(calibration); };
+        function recall() {
+            remember.checked = config.remember;
+            if (!config.remember) return;
+            for (const [id, checked] of Object.entries(config.flags)) {
+                $(id).checked = checked; emit($(id));
             }
+            if (!input.value.trim()) { input.value = config.sender; emit(input, 'input'); }
+            $('paper').value = config.paper;
+            $('paper-width').value = String(config.width);
+            $('paper-height').value = String(config.height);
+            $('font-size').value = String(config.font);
+            $('layout').value = config.preset;
+            applyCalibration();
+        }
+        recall();
+        const readLayout = () => {
+            const paper = $('paper').value, preset = $('layout').value;
+            const font = Number($('font-size').value);
+            const dims = paper === 'custom' ? [Number($('paper-width').value), Number($('paper-height').value)] : sizes[paper];
+            if (!paperOK(paper) || !presetOK(preset) || !dims || !dims.every(n => bounded(n, 75, 420)) ||
+                !String($('font-size').value).trim() || !bounded(font, 8, 30)) return false;
+            Object.assign(config, { paper, preset, width: round(dims[0]), height: round(dims[1]), font });
+            return true;
+        };
+        function retireLegacy() {
+            // Delete obsolete cache only after a trusted successful new write.
+            GM_deleteValue(SENDER_CACHE_KEY);
+            try { doc.defaultView.localStorage.removeItem(LEGACY_LAYOUT_KEY); } catch (_) {}
+        }
+        function save(explicitEnable = false) {
+            if (!config.remember || !remember.checked) return false;
+            try {
+                // A different open preview can have disabled remembering. Do
+                // not revive its cleared cache without explicit re-enabling.
+                const latest = GM_getValue(SETTINGS_CACHE_KEY, null);
+                if (!explicitEnable && (latest?.remember === false || stamp(latest) !== lastSeen)) {
+                    config.remember = remember.checked = false;
+                    status.textContent = 'Saved settings changed in another preview. No changes saved here; reopen or re-enable Remember settings.';
+                    return false;
+                }
+                const sanitized = sanitize(config);
+                sanitized.revision = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+                    byte => byte.toString(16).padStart(2, '0')).join('');
+                GM_setValue(SETTINGS_CACHE_KEY, sanitized);
+                lastSeen = stamp(sanitized);
+                retireLegacy();
+                status.textContent = 'Settings remembered in your userscript manager.';
+                return true;
+            } catch (_) {
+                status.textContent = 'Could not remember settings. Printing still works; check the manager storage.';
+                return false;
+            }
+        }
+        function forget() {
+            // Keep only a non-sensitive opt-out marker to prevent stale legacy
+            // settings/sender from being imported on the next preview.
+            config.remember = remember.checked = false;
+            config.placements = [];
+            try {
+                GM_setValue(SETTINGS_CACHE_KEY, { remember: false });
+                lastSeen = stamp({ remember: false });
+                retireLegacy();
+                status.textContent = 'Saved settings cleared. This preview is unchanged; re-enable Remember settings to save again.';
+            } catch (_) {
+                status.textContent = 'Could not clear all saved settings. Clear this script’s storage in your userscript manager.';
+            }
+        }
+        remember.disabled = clear.disabled = false;
+        status.textContent = cacheReadable ? (config.remember ?
+            'Remember settings is on. Changes save automatically; verify your own sender and display choices.' :
+            'Remember settings is off. Changes are not saved.') :
+            'Saved settings could not be read. Printing still works.';
+        remember.addEventListener('change', event => {
+            if (!trustedCurrent(event)) return;
+            if (!remember.checked) { forget(); return; }
+            config.remember = true;
+            const sender = normalizeSenderAddress(input.value);
+            if (sender === null || !readLayout()) {
+                config.remember = remember.checked = false;
+                status.textContent = 'Correct the sender address or paper settings before enabling Remember settings.';
+                return;
+            }
+            config.sender = sender;
+            save(true);
         });
+        clear.addEventListener('click', event => { if (trustedCurrent(event)) forget(); });
+        for (const id of Object.keys(flags)) {
+            $(id).addEventListener('change', event => {
+                if (!trustedCurrent(event) || $(id).disabled) return;
+                config.flags[id] = $(id).checked === true;
+                save();
+            });
+        }
+        input.addEventListener('input', event => {
+            if (!trustedCurrent(event)) return;
+            const sender = normalizeSenderAddress(input.value);
+            if (sender === null) { status.textContent = 'Invalid sender address; the previous valid cache is unchanged.'; return; }
+            config.sender = sender;
+            save();
+        });
+        for (const id of ['paper', 'paper-width', 'paper-height', 'font-size', 'layout']) {
+            $(id).addEventListener('change', event => { if (trustedCurrent(event) && readLayout()) save(); });
+        }
+        function deliberatePlacement(event) {
+            if (!trustedCurrent(event) || !readLayout()) return;
+            const xField = $('position-x').value, yField = $('position-y').value;
+            if (!String(xField).trim() || !String(yField).trim()) return;
+            const item = placement({ paper: config.paper, width: config.width, height: config.height,
+                preset: config.preset, rotation: Number($('rotation').value), x: Number(xField), y: Number(yField) });
+            if (!item) return;
+            config.placements = config.placements.filter(existing => existing.rotation !== item.rotation);
+            config.placements.push(item);
+            // While remembering is off, keep this current preview usable
+            // without turning its temporary adjustment into a saved origin.
+            if (save()) applyCalibration();
+        }
+        for (const id of ['position-x', 'position-y']) $(id).addEventListener('change', deliberatePlacement);
+        // Native pointer events, never page-generated events, authorize drag
+        // calibration. The preview's own pointermove updates the X/Y fields.
+        let drag = null;
+        $('dragHandle').addEventListener('pointerdown', event => {
+            if (trustedCurrent(event) && event.button === 0) drag = { id: event.pointerId, moved: false };
+        });
+        const w = doc.defaultView;
+        if (w) {
+            w.addEventListener('pointermove', event => {
+                if (drag && trustedCurrent(event) && event.pointerId === drag.id) drag.moved = true;
+            });
+            w.addEventListener('pointerup', event => {
+                if (!drag || !trustedCurrent(event) || event.pointerId !== drag.id) return;
+                const moved = drag.moved; drag = null;
+                if (moved) deliberatePlacement(event);
+            });
+            w.addEventListener('pointercancel', () => { drag = null; });
+            w.addEventListener('blur', () => { drag = null; });
+        }
         return true;
     }
 
@@ -814,12 +951,12 @@ input[type=file] { max-width: 250px; }
                 URL.revokeObjectURL(url);
             }
         }, 2000);
-        if (senderCacheAvailable()) {
+        if (settingsCacheAvailable()) {
             let attempts = 0;
             // A Blob document navigates asynchronously. Keep this short-lived
             // polling separate from the existing Blob URL cleanup.
             const ready = setInterval(() => {
-                if (popup.closed || ++attempts > 100 || bindSenderCache(popup, url)) clearInterval(ready);
+                if (popup.closed || ++attempts > 100 || bindSettingsCache(popup, url)) clearInterval(ready);
             }, 100);
         }
         return true;
