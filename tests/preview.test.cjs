@@ -430,7 +430,12 @@ test('native independent print action is visible, trusted, single-window, keyboa
     assert.equal(await keyboardPopup.locator('#rotation').inputValue(), '0');
     assert.equal(await keyboardPopup.locator('#sender-input').inputValue(), 'Example Return');
     await keyboardPopup.close();
-    const rotated = await openPopup(page, '#primary span:first-child');
+    // The moved native Copy contains another span; target the original
+    // recipient field specifically, not a nested Copy label.
+    const recipientTrigger = '#primary > span.tooltip__host.clickable:first-child';
+    assert.equal(await page.locator(recipientTrigger).count(), 1);
+    assert.equal(await page.locator(recipientTrigger).textContent(), 'Example McName');
+    const rotated = await openPopup(page, recipientTrigger);
     assert.equal(context.pages().length, 2);
     assert.equal(await rotated.locator('#rotation').inputValue(), '90');
     assert.equal(await rotated.locator('#sender-input').inputValue(), 'Example Return');
