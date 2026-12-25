@@ -233,7 +233,8 @@ test('foreign, missing or ambiguous address layout safely fails', async t => {
     const first = await fixture(t, { fields: ['Example', '1 Sample Road', 'Sample City', 'California', '90210', 'United States'] });
     await expectAlertWithoutPopup(first.page, '#copy', /Unable to validate/);
     const explicitForeign = await fixture(t, { fields: ['Example', '1 Sample Road', 'Sample City', 'NSW', '2000', 'New Zealand'] });
-    await expectAlertWithoutPopup(explicitForeign.page, '#copy', /Unable to validate/);
+    // A recognizable AU state/postcode pair before an unfamiliar tail is rejected as ambiguous.
+    await expectAlertWithoutPopup(explicitForeign.page, '#copy', /Multiple or ambiguous shipping addresses detected/);
     const second = await fixture(t, { fields: ['Example', '1 Sample Road', 'Sample City', 'NSW', '', 'Australia'] });
     await expectAlertWithoutPopup(second.page, '#copy', /Unable to validate/);
     const third = await fixture(t, { fields: ['Example', '1 Sample Road', 'Sample City', 'NSW'] });
