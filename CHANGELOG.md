@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.0-rc.2 — experimental preview candidate
+
+- Neutral centered layout by default, with the original placement available as an explicit alternative. The two double-click triggers retain their initial orientation.
+- Phone, delivery note, handling label and local image are disabled by default; predefined plain-text templates are deliberate per-print opt-ins. No wording or optional-content selection persists.
+- Numeric visible X/Y millimetre placement for both orientations, synchronized after drag, centering, reset, font and optional-content changes.
+- Save a generic placement calibration for the current paper, preset and orientation along with paper/font settings. Prior settings migrate without enabling optional content.
+- New regression checks for neutral defaults, storage allowlist, hostile template values, invalid coordinates and placement synchronization; RC2 real-browser run pending.
+
 ## 1.4.0-rc.1 — experimental preview candidate
 
 - English-first installable userscript, installation guide and contribution materials.
