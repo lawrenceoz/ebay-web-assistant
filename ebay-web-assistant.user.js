@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         eBay Web Assistant
 // @namespace    urn:ebay-web-assistant:lawrenceoz
-// @version      1.4.0-rc.8
+// @version      1.4.0-rc.9
 // @description  Local shipping-address print previews for eBay Australia.
 // @author       LawrenceOZ
 // @license      GPL-3.0-only
@@ -32,6 +32,11 @@
                 domURL: Object.getOwnPropertyDescriptor(Document.prototype, 'URL')?.get,
                 domView: Object.getOwnPropertyDescriptor(Document.prototype, 'defaultView')?.get,
                 domRoot: Object.getOwnPropertyDescriptor(Document.prototype, 'documentElement')?.get,
+                domHead: Object.getOwnPropertyDescriptor(Document.prototype, 'head')?.get,
+                domBody: Object.getOwnPropertyDescriptor(Document.prototype, 'body')?.get,
+                domCreate: Document.prototype.createElement, domCreateNS: Document.prototype.createElementNS,
+                domText: Document.prototype.createTextNode, domAppend: Node.prototype.appendChild, domInsert: Node.prototype.insertBefore,
+                domSetAttr: Element.prototype.setAttribute,
                 domById: Document.prototype.getElementById, domCreateEvent: Document.prototype.createEvent,
                 domAttribute: Element.prototype.getAttribute, domAdd: EventTarget.prototype.addEventListener,
                 domDispatch: EventTarget.prototype.dispatchEvent, domInitEvent: Event.prototype.initEvent,
@@ -39,7 +44,7 @@
             };
         } catch (_) { return {}; }
     })();
-    const { domURL, domView, domRoot, domById, domCreateEvent, domAttribute, domAdd,
+    const { domURL, domView, domRoot, domHead, domBody, domCreate, domCreateNS, domText, domAppend, domInsert, domSetAttr, domById, domCreateEvent, domAttribute, domAdd,
         domDispatch, domInitEvent, domEventType } = nativeDOM;
     function nativeTrustedEvent(event) {
         try { domEventType.call(event); return event.isTrusted === true; }
@@ -82,12 +87,6 @@
 
     function clean(value) {
         return String(value ?? '').trim().replace(/\s+/gu, ' ');
-    }
-
-    function escapeHTML(value) {
-        return String(value ?? '').replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;').replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
 
     // Sender addresses are the seller's own optional text. Validate the same
@@ -182,22 +181,10 @@
         return parseAddress(fields, phone);
     }
 
-    function createPrintHTML(copyMode, data) {
-        const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
-        const streetLines = data.addressLines.map(line => '<div class="street-line">' + escapeHTML(line) + '</div>').join('');
-        const identifierLines = data.identifiers.map(line => '<div class="ebay-identifier" title="Right-click to hide this eBay identifier">' + escapeHTML(line) + '</div>').join('');
-        const rotated = !copyMode;
-        return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src blob: data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
-<title>eBay Web Assistant | Print preview</title>
-<style id="paper-rule">@page { size: A4 portrait; margin: 0; }</style>
-<style>
-* { box-sizing: border-box; }
+    // Static, compile-time presentation data. Recipient fields never enter an
+    // HTML parser, executable string, or attribute. The blank stays about:blank.
+    const PREVIEW_CSP = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src blob: data:; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'";
+    const PREVIEW_CSS = `* { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; padding: 0; font-family: Arial, sans-serif; }
 body { background: #ddd; color: #111; }
@@ -243,150 +230,254 @@ input[type=file] { max-width: 250px; }
     #preview { padding: 0; overflow: visible; }
     #page { margin: 0; box-shadow: none; }
     .toolbar, #dragHandle { display: none !important; }
-}
-</style>
-</head>
-<body>
-    <section class="toolbar">
-        <h1>eBay Web Assistant · Print preview</h1>
-        <div class="controls">
-          <fieldset class="control-group"><legend>Paper and layout</legend><div class="group-items">
-            <label class="control" for="paper">Paper
-                <select id="paper">
-                    <option value="A4">A4 · 210 × 297 mm</option>
-                    <option value="DL">DL · 220 × 110 mm</option>
-                    <option value="C6">C6 · 162 × 114 mm</option>
-                    <option value="C5">C5 · 229 × 162 mm</option>
-                    <option value="US10">US #10 · 241.3 × 104.8 mm</option>
-                    <option value="custom">Custom</option>
-                </select>
-            </label>
-            <label class="control" for="paper-width" id="width-control" hidden>Width (mm)
-                <input id="paper-width" type="number" min="75" max="420" step="0.1" value="210">
-            </label>
-            <label class="control" for="paper-height" id="height-control" hidden>Height (mm)
-                <input id="paper-height" type="number" min="75" max="420" step="0.1" value="297">
-            </label>
-            <label class="control" for="font-size">Font (pt)
-                <input id="font-size" type="number" min="8" max="30" step="1" value="16">
-            </label>
-            <label class="control" for="layout">Starting layout
-                <select id="layout">
-                    <option value="original" selected>Original · original offsets</option>
-                    <option value="general">Centered · alternative</option>
-                </select>
-            </label>
-            <label class="control" for="rotation">Orientation
-                <select id="rotation"><option value="0">Normal</option><option value="90">Rotated 90°</option></select>
-            </label>
-            <label class="control" for="position-x">X · from left (mm)
-                <input id="position-x" type="number" min="-420" max="420" step="0.1" value="0">
-            </label>
-            <label class="control" for="position-y">Y · from top (mm)
-                <input id="position-y" type="number" min="-420" max="420" step="0.1" value="0">
-            </label>
-          </div></fieldset>
-          <fieldset class="control-group"><legend>Printed address details</legend><div class="group-items">
-            <label class="check" for="show-id"><input id="show-id" type="checkbox" checked ${data.identifiers.length ? '' : 'disabled'}> eBay ID</label>
-            <label class="check" for="show-country"><input id="show-country" type="checkbox"> Country</label>
-            <label class="check" for="show-phone"><input id="show-phone" type="checkbox" ${data.phone ? '' : 'disabled'}> Phone</label>
-            <label class="check" for="show-aviation"><input id="show-aviation" type="checkbox"> Aviation declaration (unsigned)</label>
-            <label class="control" for="delivery-template">Delivery note (optional)
-                <select id="delivery-template">
-                    <option value="none">None</option>
-                    <option value="safe-place">Leave in mailbox or safe place if unattended</option>
-                    <option value="ring-bell">Please ring the bell</option>
-                    <option value="do-not-leave">Please do not leave unattended</option>
-                </select>
-            </label>
-            <label class="control" for="handling-template">Handling label (optional)
-                <select id="handling-template">
-                    <option value="none">None</option>
-                    <option value="no-bend">Please do not bend</option>
-                    <option value="care">Handle with care</option>
-                    <option value="fragile">Fragile</option>
-                </select>
-            </label>
-            <label class="control" for="local-file">Optional local image
-                <input id="local-file" type="file" accept="image/png,image/jpeg,image/webp">
-            </label>
-            <button id="remove-image" class="action" type="button" hidden>Remove image</button>
-          </div></fieldset>
-          <fieldset class="control-group"><legend>Sender / return address</legend><div class="group-items">
-            <label class="check" for="show-sender"><input id="show-sender" type="checkbox" checked> Show sender</label>
-            <label class="control sender-control" for="sender-input">Your own sender address (not the recipient)
-                <textarea id="sender-input" rows="3" autocomplete="off" spellcheck="false" placeholder="Enter your sender address"></textarea>
-            </label>
-          </div></fieldset>
-          <fieldset class="control-group"><legend>Settings and print</legend><div class="group-items">
-            <label class="check" for="remember-settings"><input id="remember-settings" type="checkbox" checked disabled> Remember settings</label>
-            <button id="clear-settings" class="action" type="button" disabled>Clear saved settings</button>
-            <button id="reset-position" class="action" type="button">Reset position</button>
-            <button id="print" class="action action-primary" type="button">Print</button>
-            <input id="calibration-state" type="hidden" value="[]">
-          </div></fieldset>
-        </div>
-        <p class="help">Remember settings saves paper, font, layout, deliberate X/Y adjustments, address display preferences and your own sender address in your userscript manager. It never saves buyer details, individual hidden ID rows, delivery/handling choices or local images. Verify recalled settings and sender before printing; check your manager's sync settings. Turn Remember off or clear saved settings to erase the cache. Re-enabling saves the sender text currently shown in the input. Double-click to center, then again to restore; Esc resets. Right-click an optional printed item to hide it. Verify carrier requirements before using the unsigned declaration and sign it yourself only when truthful.</p>
-        <p id="sender-cache-status" role="status" aria-live="polite">Remember settings needs userscript-manager storage; printing works without it.</p>
-        <p id="status" role="status" aria-live="polite"></p>
-    </section>
-    <main id="preview">
-        <div id="page" data-initial-rotation="${rotated ? 90 : 0}">
-            <div id="sender-address" hidden><strong id="sender-label">From:</strong> <span id="sender-text"></span></div>
-            <div id="addresses">
-                <button id="dragHandle" type="button" tabindex="-1">Drag</button>
-                <div id="handling-label" class="hideable" hidden></div>
-                <div id="delivery-note" class="hideable" hidden></div>
-                <div class="recipient">To: ${escapeHTML(data.recipient)}</div>
-                <div id="phone-number" class="phone-number" hidden>${escapeHTML(data.phone)}</div>
-                ${identifierLines}
-                ${streetLines}
-                <div class="locality">${escapeHTML(data.suburb)}, ${escapeHTML(data.state)} ${escapeHTML(data.postcode)}</div>
-                <div id="recipient-country" class="country-line" hidden>${escapeHTML(data.country)}</div>
-                <div id="aviation-declaration" class="forsign" hidden>
-                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 391 146" role="img" aria-label="Unsigned aviation security and dangerous goods declaration">
-                        <rect x="0" y="0" width="391" height="146" fill="white"/>
-                        <g font-family="Arial, Helvetica, sans-serif" font-weight="normal" fill="black">
-                            <text x="3" y="15" font-size="12" font-weight="bold">Aviation Security and Dangerous Goods Declaration*</text>
-                            <text x="3" y="60" font-size="12" font-weight="bold">Sign here:</text>
-                            <line x1="73" y1="61" x2="276.5" y2="61" stroke="black" stroke-width="1.3" stroke-dasharray="5 2.5"/>
-                            <g id="signing-hand-icon" transform="matrix(1 0 0 0.97 274.5 25.15)" fill="black" aria-hidden="true">
-                                <path d="M3 36.8 C4.2 33 6.3 29.1 10.9 25.4 L21.8 16.4
-                                    L17.4 17.2 L8.4 24.9 Q5.3 27 4.1 24.6 Q3.4 22.5 6.3 19.1
-                                    L12.1 12.4 Q14.5 10.1 19.7 8.5 L22.4 7 Q25.2 5.7 30.2 9
-                                    L35.6 5 Q38.4 2.7 40.3 6.3 Q42 9.1 37.8 11.6 L36.5 12.9
-                                    Q38.5 15 43.2 15 L46 15 Q49 15 49 18 L49 26.4
-                                    Q49 28.8 45.2 29.2 Q41.4 30.3 38.2 32 Q35.2 33.5 32.4 33.5
-                                    L17.2 33.5 Q13.1 33.5 13.4 30.6 Q13.7 27.5 17.9 27.1 L23.7 27.1
-                                    Q29.2 27 29.9 22.9 L30.1 19 L23.2 24.9 Q22 25.8 18.1 25.8
-                                    Q13.7 25.9 12 28.8 Q10.7 31 11.8 33.2 Q12.8 34.8 8.9 35.8
-                                    L3.9 37.2 Q2.9 37.5 3 36.8 Z"/>
-                            </g>
-                            <text x="3" y="78" font-size="11.6">
-                                <tspan x="3" y="78">*I, the sender, acknowledge that this article may be carried</tspan>
-                                <tspan x="3" y="90">by air and will be subject to aviation security and clearing</tspan>
-                                <tspan x="3" y="102">procedures, and I declare that it does not contain any</tspan>
-                                <tspan x="3" y="114">dangerous or prohibited goods, explosive or incendiary</tspan>
-                                <tspan x="3" y="126">devices. A false declaration is a criminal offence.</tspan>
-                            </text>
-                            <text x="3" y="139" font-size="9.8" font-weight="bold">If this declaration is not signed this article cannot be carried by air</text>
-                        </g>
-                    </svg>
-                </div>
-                <img id="local-image" class="forsign" alt="Local print image" hidden>
-            </div>
-        </div>
-    </main>
-<script nonce="${nonce}">const normalizeSenderAddress = ${normalizeSenderAddress.toString()};(${popupController.toString()})();</script>
-</body>
-</html>`;
+}`;
+    const PREVIEW_TREE = [
+        ["section", {"class": "toolbar"}, [
+            ["h1", {}, ["eBay Web Assistant · Print preview"]],
+            ["div", {"class": "controls"}, [
+                ["fieldset", {"class": "control-group"}, [
+                    ["legend", {}, ["Paper and layout"]],
+                    ["div", {"class": "group-items"}, [
+                        ["label", {"class": "control", "for": "paper"}, [
+                            "Paper",
+                            ["select", {"id": "paper"}, [
+                                ["option", {"value": "A4"}, ["A4 · 210 × 297 mm"]],
+                                ["option", {"value": "DL"}, ["DL · 220 × 110 mm"]],
+                                ["option", {"value": "C6"}, ["C6 · 162 × 114 mm"]],
+                                ["option", {"value": "C5"}, ["C5 · 229 × 162 mm"]],
+                                ["option", {"value": "US10"}, ["US #10 · 241.3 × 104.8 mm"]],
+                                ["option", {"value": "custom"}, ["Custom"]]
+                            ]]
+                        ]],
+                        ["label", {"class": "control", "for": "paper-width", "id": "width-control", "hidden": ""}, [
+                            "Width (mm)",
+                            ["input", {"id": "paper-width", "type": "number", "min": "75", "max": "420", "step": "0.1", "value": "210"}, []]
+                        ]],
+                        ["label", {"class": "control", "for": "paper-height", "id": "height-control", "hidden": ""}, [
+                            "Height (mm)",
+                            ["input", {"id": "paper-height", "type": "number", "min": "75", "max": "420", "step": "0.1", "value": "297"}, []]
+                        ]],
+                        ["label", {"class": "control", "for": "font-size"}, [
+                            "Font (pt)",
+                            ["input", {"id": "font-size", "type": "number", "min": "8", "max": "30", "step": "1", "value": "16"}, []]
+                        ]],
+                        ["label", {"class": "control", "for": "layout"}, [
+                            "Starting layout",
+                            ["select", {"id": "layout"}, [
+                                ["option", {"value": "original", "selected": ""}, ["Original · original offsets"]],
+                                ["option", {"value": "general"}, ["Centered · alternative"]]
+                            ]]
+                        ]],
+                        ["label", {"class": "control", "for": "rotation"}, [
+                            "Orientation",
+                            ["select", {"id": "rotation"}, [
+                                ["option", {"value": "0"}, ["Normal"]],
+                                ["option", {"value": "90"}, ["Rotated 90°"]]
+                            ]]
+                        ]],
+                        ["label", {"class": "control", "for": "position-x"}, [
+                            "X · from left (mm)",
+                            ["input", {"id": "position-x", "type": "number", "min": "-420", "max": "420", "step": "0.1", "value": "0"}, []]
+                        ]],
+                        ["label", {"class": "control", "for": "position-y"}, [
+                            "Y · from top (mm)",
+                            ["input", {"id": "position-y", "type": "number", "min": "-420", "max": "420", "step": "0.1", "value": "0"}, []]
+                        ]]
+                    ]]
+                ]],
+                ["fieldset", {"class": "control-group"}, [
+                    ["legend", {}, ["Printed address details"]],
+                    ["div", {"class": "group-items"}, [
+                        ["label", {"class": "check", "for": "show-id"}, [
+                            ["input", {"id": "show-id", "type": "checkbox", "checked": "", "disabled": ""}, []],
+                            "eBay ID"
+                        ]],
+                        ["label", {"class": "check", "for": "show-country"}, [
+                            ["input", {"id": "show-country", "type": "checkbox"}, []],
+                            "Country"
+                        ]],
+                        ["label", {"class": "check", "for": "show-phone"}, [
+                            ["input", {"id": "show-phone", "type": "checkbox", "disabled": ""}, []],
+                            "Phone"
+                        ]],
+                        ["label", {"class": "check", "for": "show-aviation"}, [
+                            ["input", {"id": "show-aviation", "type": "checkbox"}, []],
+                            "Aviation declaration (unsigned)"
+                        ]],
+                        ["label", {"class": "control", "for": "delivery-template"}, [
+                            "Delivery note (optional)",
+                            ["select", {"id": "delivery-template"}, [
+                                ["option", {"value": "none"}, ["None"]],
+                                ["option", {"value": "safe-place"}, ["Leave in mailbox or safe place if unattended"]],
+                                ["option", {"value": "ring-bell"}, ["Please ring the bell"]],
+                                ["option", {"value": "do-not-leave"}, ["Please do not leave unattended"]]
+                            ]]
+                        ]],
+                        ["label", {"class": "control", "for": "handling-template"}, [
+                            "Handling label (optional)",
+                            ["select", {"id": "handling-template"}, [
+                                ["option", {"value": "none"}, ["None"]],
+                                ["option", {"value": "no-bend"}, ["Please do not bend"]],
+                                ["option", {"value": "care"}, ["Handle with care"]],
+                                ["option", {"value": "fragile"}, ["Fragile"]]
+                            ]]
+                        ]],
+                        ["label", {"class": "control", "for": "local-file"}, [
+                            "Optional local image",
+                            ["input", {"id": "local-file", "type": "file", "accept": "image/png,image/jpeg,image/webp"}, []]
+                        ]],
+                        ["button", {"id": "remove-image", "class": "action", "type": "button", "hidden": ""}, ["Remove image"]]
+                    ]]
+                ]],
+                ["fieldset", {"class": "control-group"}, [
+                    ["legend", {}, ["Sender / return address"]],
+                    ["div", {"class": "group-items"}, [
+                        ["label", {"class": "check", "for": "show-sender"}, [
+                            ["input", {"id": "show-sender", "type": "checkbox", "checked": ""}, []],
+                            "Show sender"
+                        ]],
+                        ["label", {"class": "control sender-control", "for": "sender-input"}, [
+                            "Your own sender address (not the recipient)",
+                            ["textarea", {"id": "sender-input", "rows": "3", "autocomplete": "off", "spellcheck": "false", "placeholder": "Enter your sender address"}, []]
+                        ]]
+                    ]]
+                ]],
+                ["fieldset", {"class": "control-group"}, [
+                    ["legend", {}, ["Settings and print"]],
+                    ["div", {"class": "group-items"}, [
+                        ["label", {"class": "check", "for": "remember-settings"}, [
+                            ["input", {"id": "remember-settings", "type": "checkbox", "checked": "", "disabled": ""}, []],
+                            "Remember settings"
+                        ]],
+                        ["button", {"id": "clear-settings", "class": "action", "type": "button", "disabled": ""}, ["Clear saved settings"]],
+                        ["button", {"id": "reset-position", "class": "action", "type": "button"}, ["Reset position"]],
+                        ["button", {"id": "print", "class": "action action-primary", "type": "button"}, ["Print"]],
+                        ["input", {"id": "calibration-state", "type": "hidden", "value": "[]"}, []]
+                    ]]
+                ]]
+            ]],
+            ["p", {"class": "help"}, ["Remember settings saves paper, font, layout, deliberate X/Y adjustments, address display preferences and your own sender address in your userscript manager. It never saves buyer details, individual hidden ID rows, delivery/handling choices or local images. Verify recalled settings and sender before printing; check your manager's sync settings. Turn Remember off or clear saved settings to erase the cache. Re-enabling saves the sender text currently shown in the input. Double-click to center, then again to restore; Esc resets. Right-click an optional printed item to hide it. Verify carrier requirements before using the unsigned declaration and sign it yourself only when truthful."]],
+            ["p", {"id": "sender-cache-status", "role": "status", "aria-live": "polite"}, ["Remember settings needs userscript-manager storage; printing works without it."]],
+            ["p", {"id": "status", "role": "status", "aria-live": "polite"}, []]
+        ]],
+        ["main", {"id": "preview"}, [
+            ["div", {"id": "page", "data-initial-rotation": "0"}, [
+                ["div", {"id": "sender-address", "hidden": ""}, [
+                    ["strong", {"id": "sender-label"}, ["From:"]],
+                    " ",
+                    ["span", {"id": "sender-text"}, []]
+                ]],
+                ["div", {"id": "addresses"}, [
+                    ["button", {"id": "dragHandle", "type": "button", "tabindex": "-1"}, ["Drag"]],
+                    ["div", {"id": "handling-label", "class": "hideable", "hidden": ""}, []],
+                    ["div", {"id": "delivery-note", "class": "hideable", "hidden": ""}, []],
+                    ["div", {"id": "recipient-name", "class": "recipient"}, []],
+                    ["div", {"id": "phone-number", "class": "phone-number", "hidden": ""}, []],
+                    ["div", {"id": "recipient-locality", "class": "locality"}, []],
+                    ["div", {"id": "recipient-country", "class": "country-line", "hidden": ""}, []],
+                    ["div", {"id": "aviation-declaration", "class": "forsign", "hidden": ""}, [
+                        ["svg", {"xmlns": "http://www.w3.org/2000/svg", "viewBox": "0 0 391 146", "role": "img", "aria-label": "Unsigned aviation security and dangerous goods declaration"}, [
+                            ["rect", {"x": "0", "y": "0", "width": "391", "height": "146", "fill": "white"}, []],
+                            ["g", {"font-family": "Arial, Helvetica, sans-serif", "font-weight": "normal", "fill": "black"}, [
+                                ["text", {"x": "3", "y": "15", "font-size": "12", "font-weight": "bold"}, ["Aviation Security and Dangerous Goods Declaration*"]],
+                                ["text", {"x": "3", "y": "60", "font-size": "12", "font-weight": "bold"}, ["Sign here:"]],
+                                ["line", {"x1": "73", "y1": "61", "x2": "276.5", "y2": "61", "stroke": "black", "stroke-width": "1.3", "stroke-dasharray": "5 2.5"}, []],
+                                ["g", {"id": "signing-hand-icon", "transform": "matrix(1 0 0 0.97 274.5 25.15)", "fill": "black", "aria-hidden": "true"}, [
+                                    ["path", {"d": "M3 36.8 C4.2 33 6.3 29.1 10.9 25.4 L21.8 16.4\n                                    L17.4 17.2 L8.4 24.9 Q5.3 27 4.1 24.6 Q3.4 22.5 6.3 19.1\n                                    L12.1 12.4 Q14.5 10.1 19.7 8.5 L22.4 7 Q25.2 5.7 30.2 9\n                                    L35.6 5 Q38.4 2.7 40.3 6.3 Q42 9.1 37.8 11.6 L36.5 12.9\n                                    Q38.5 15 43.2 15 L46 15 Q49 15 49 18 L49 26.4\n                                    Q49 28.8 45.2 29.2 Q41.4 30.3 38.2 32 Q35.2 33.5 32.4 33.5\n                                    L17.2 33.5 Q13.1 33.5 13.4 30.6 Q13.7 27.5 17.9 27.1 L23.7 27.1\n                                    Q29.2 27 29.9 22.9 L30.1 19 L23.2 24.9 Q22 25.8 18.1 25.8\n                                    Q13.7 25.9 12 28.8 Q10.7 31 11.8 33.2 Q12.8 34.8 8.9 35.8\n                                    L3.9 37.2 Q2.9 37.5 3 36.8 Z"}, []]
+                                ]],
+                                ["text", {"x": "3", "y": "78", "font-size": "11.6"}, [
+                                    ["tspan", {"x": "3", "y": "78"}, ["*I, the sender, acknowledge that this article may be carried"]],
+                                    ["tspan", {"x": "3", "y": "90"}, ["by air and will be subject to aviation security and clearing"]],
+                                    ["tspan", {"x": "3", "y": "102"}, ["procedures, and I declare that it does not contain any"]],
+                                    ["tspan", {"x": "3", "y": "114"}, ["dangerous or prohibited goods, explosive or incendiary"]],
+                                    ["tspan", {"x": "3", "y": "126"}, ["devices. A false declaration is a criminal offence."]]
+                                ]],
+                                ["text", {"x": "3", "y": "139", "font-size": "9.8", "font-weight": "bold"}, ["If this declaration is not signed this article cannot be carried by air"]]
+                            ]]
+                        ]]
+                    ]],
+                    ["img", {"id": "local-image", "class": "forsign", "alt": "Local print image", "hidden": ""}, []]
+                ]]
+            ]]
+        ]]
+    ];
+
+    function appendPreviewNode(doc, parent, descriptor, svg = false) {
+        if (typeof descriptor === 'string') {
+            domAppend.call(parent, domText.call(doc, descriptor));
+            return;
+        }
+        const [tag, attributes, children] = descriptor;
+        svg = svg || tag === 'svg';
+        const node = svg ? domCreateNS.call(doc, 'http://www.w3.org/2000/svg', tag) : domCreate.call(doc, tag);
+        for (const [name, value] of Object.entries(attributes)) domSetAttr.call(node, name, value);
+        domAppend.call(parent, node);
+        for (const child of children) appendPreviewNode(doc, node, child, svg);
+        return node;
+    }
+    function previewText(doc, element, value) {
+        domAppend.call(element, domText.call(doc, String(value ?? '')));
+    }
+    function installPreviewStyles(doc, popup, head) {
+        const initial = '@page { size: A4 portrait; margin: 0; }';
+        // Standard CSSOM for trusted static UI: no inline JS and nothing is
+        // interpolated from an order. Never change inherited site policy.
+        try {
+            const base = new popup.CSSStyleSheet(), paper = new popup.CSSStyleSheet();
+            base.replaceSync(PREVIEW_CSS); paper.replaceSync(initial);
+            doc.adoptedStyleSheets = [base, paper];
+            return css => paper.replaceSync(css);
+        } catch (_) { /* Older browser: ordinary stylesheet, subject to all inherited CSP. */ }
+        const base = appendPreviewNode(doc, head, ['style', {}, [PREVIEW_CSS]]);
+        const paper = appendPreviewNode(doc, head, ['style', {}, [initial]]);
+        if (!base.sheet || !paper.sheet) throw new Error('Preview styles unavailable');
+        return css => { paper.textContent = css; };
+    }
+    function buildPreview(doc, popup, root, copyMode, data) {
+        const head = domHead.call(doc), body = domBody.call(doc);
+        if (!head || !body || head.childNodes.length || body.childNodes.length) throw new Error('Unexpected initial blank content');
+        // Install restrictive CSP and no-referrer first. No script tags,
+        // document.write/open, HTML string sinks, or popup navigation.
+        appendPreviewNode(doc, head, ['meta', {'http-equiv': 'Content-Security-Policy', content: PREVIEW_CSP}, []]);
+        appendPreviewNode(doc, head, ['meta', {name: 'referrer', content: 'no-referrer'}, []]);
+        appendPreviewNode(doc, head, ['meta', {name: 'viewport', content: 'width=device-width, initial-scale=1'}, []]);
+        appendPreviewNode(doc, head, ['title', {}, ['eBay Web Assistant | Print preview']]);
+        domSetAttr.call(root, 'lang', 'en');
+        const updatePaperRule = installPreviewStyles(doc, popup, head);
+        appendPreviewNode(doc, body, ['div', {id: 'paper-rule', hidden: ''}, ['@page { size: A4 portrait; margin: 0; }']]);
+        for (const node of PREVIEW_TREE) appendPreviewNode(doc, body, node);
+        const $ = id => domById.call(doc, id);
+        if (popup.getComputedStyle($('page')).position !== 'relative') throw new Error('Preview stylesheet not applied');
+        if (nativePopupDocument(popup, 'about:blank') !== doc || domRoot.call(doc) !== root) throw new Error('Preview changed');
+        // All actual order fields are inserted as literal text nodes only,
+        // after CSP and the entire static UI are installed successfully.
+        domSetAttr.call($('page'), 'data-initial-rotation', copyMode ? '0' : '90');
+        previewText(doc, $('recipient-name'), 'To: ' + data.recipient);
+        previewText(doc, $('phone-number'), data.phone);
+        previewText(doc, $('recipient-locality'), data.suburb + ', ' + data.state + ' ' + data.postcode);
+        previewText(doc, $('recipient-country'), data.country);
+        $('show-id').disabled = data.identifiers.length === 0;
+        $('show-phone').disabled = !data.phone;
+        const locality = $('recipient-locality'), block = $('addresses');
+        function row(className, text, title) {
+            const field = domCreate.call(doc, 'div');
+            domSetAttr.call(field, 'class', className);
+            if (title) domSetAttr.call(field, 'title', title);
+            previewText(doc, field, text);
+            domInsert.call(block, field, locality);
+        }
+        for (const line of data.identifiers) row('ebay-identifier', line, 'Right-click to hide this eBay identifier');
+        for (const line of data.addressLines) row('street-line', line);
+        popupController(doc, popup, updatePaperRule);
     }
 
-    // This function is serialized into a CSP-restricted Blob document. Keep it
-    // self-contained; do not interpolate raw order fields into its source.
-    function popupController() {
+    // Executes in the userscript closure with only the genuine preview DOM
+    // and ordinary UI/browser APIs. No privileged storage access here.
+    function popupController(document, window, updatePaperRule) {
         'use strict';
-        const $ = id => document.getElementById(id);
+        const $ = id => domById.call(document, id);
+        const getComputedStyle = element => window.getComputedStyle(element);
+        const URL = window.URL;
         const page = $('page'), block = $('addresses'), handle = $('dragHandle');
         const sizes = { A4: [210, 297], DL: [220, 110], C6: [162, 114], C5: [229, 162], US10: [241.3, 104.8] };
         const allowedImages = new Set(['image/png', 'image/jpeg', 'image/webp']);
@@ -534,7 +625,9 @@ input[type=file] { max-width: 250px; }
             rotation = $('rotation').value === '90' ? 90 : 0;
             page.style.width = width + 'mm';
             page.style.height = height + 'mm';
-            $('paper-rule').textContent = '@page { size: ' + width + 'mm ' + height + 'mm; margin: 0; }';
+            const paperCSS = '@page { size: ' + width + 'mm ' + height + 'mm; margin: 0; }';
+            $('paper-rule').textContent = paperCSS;
+            updatePaperRule(paperCSS);
             block.style.fontSize = font + 'pt';
             block.style.transform = rotation ? 'rotate(90deg)' : 'none';
             block.style.maxWidth = Math.min(rotation ? height - 12 : width - 12, 175) + 'mm';
@@ -661,7 +754,7 @@ input[type=file] { max-width: 250px; }
         $('remove-image').addEventListener('click', removeImage);
         window.addEventListener('pagehide', () => { if (imageUrl) URL.revokeObjectURL(imageUrl); });
         block.addEventListener('dblclick', event => {
-            if (event.target instanceof Element && event.target.closest('#dragHandle')) return;
+            if (event.target?.nodeType === 1 && event.target.closest('#dragHandle')) return;
             centered ? restore() : center();
         });
         handle.addEventListener('pointerdown', event => {
@@ -695,7 +788,7 @@ input[type=file] { max-width: 250px; }
             window.addEventListener('blur', stop);
         });
         block.addEventListener('contextmenu', event => {
-            if (!(event.target instanceof Element)) return;
+            if (event.target?.nodeType !== 1 || typeof event.target.closest !== 'function') return;
             const optional = event.target.closest('.phone-number, .hideable, .forsign, .ebay-identifier, .country-line');
             if (!optional) return;
             event.preventDefault();
@@ -758,13 +851,23 @@ input[type=file] { max-width: 250px; }
         return typeof GM_getValue === 'function' && typeof GM_setValue === 'function' && typeof GM_deleteValue === 'function';
     }
 
-    function bindSettingsCache(popup, blobUrl) {
-        const doc = nativePopupDocument(popup, blobUrl);
-        if (!doc || !nativeReady(doc)) return false;
-        const $ = id => domById.call(doc, id);
+    function bindSettingsCache(popup, doc, root) {
+        const exactDocument = () => nativePopupDocument(popup, 'about:blank') === doc &&
+            domRoot.call(doc) === root && nativeReady(doc);
+        if (!exactDocument()) return false;
+        // Capture every privileged read/write control by native DOM identity.
+        // A replacement node with the same id cannot supply cache content,
+        // even if a real click subsequently occurs on another control.
+        const controlIds = ['remember-settings', 'clear-settings', 'sender-cache-status', 'sender-input',
+            'calibration-state', 'paper', 'paper-width', 'paper-height', 'font-size', 'layout',
+            'rotation', 'position-x', 'position-y', 'show-id', 'show-sender', 'show-country',
+            'show-phone', 'show-aviation', 'dragHandle'];
+        const controls = new Map(controlIds.map(id => [id, domById.call(doc, id)]));
+        if ([...controls.values()].some(node => !node)) return false;
+        const $ = id => controls.get(id);
+        const exactControls = () => controlIds.every(id => domById.call(doc, id) === $(id));
         const remember = $('remember-settings'), clear = $('clear-settings'), status = $('sender-cache-status');
         const input = $('sender-input'), calibration = $('calibration-state');
-        if (!remember || !clear || !status || !input || !calibration) return false;
         const sizes = { A4: [210, 297], DL: [220, 110], C6: [162, 114], C5: [229, 162], US10: [241.3, 104.8] };
         const flags = { 'show-id': true, 'show-sender': true, 'show-country': false, 'show-phone': false, 'show-aviation': false };
         const round = n => Math.round(n * 10) / 10;
@@ -809,7 +912,7 @@ input[type=file] { max-width: 250px; }
         };
         const trustedCurrent = event => {
             if (!nativeTrustedEvent(event) || popup.closed) return false;
-            try { return nativePopupDocument(popup, blobUrl) === doc && nativeReady(doc); }
+            try { return exactDocument() && exactControls(); }
             catch (_) { return false; }
         };
         let config = fresh();
@@ -980,70 +1083,48 @@ input[type=file] { max-width: 250px; }
             alert(error instanceof Error ? error.message : 'Unable to read shipping address.');
             return false;
         }
-        let url;
+        // RC9 must remain about:blank. If the manager cannot verify native
+        // ownership and construct this document safely, do not open or use a
+        // Blob fallback (which can follow a browser's site-workspace rule).
         try {
-            const blob = new Blob([createPrintHTML(copyMode, data)], { type: 'text/html;charset=utf-8' });
-            url = URL.createObjectURL(blob);
+            if (![domView, domURL, domRoot, domHead, domBody, domCreate, domCreateNS, domText,
+                domAppend, domInsert, domSetAttr, domById].every(fn => typeof fn === 'function') ||
+                !domView.call(document) || typeof domURL.call(document) !== 'string') throw new Error('Native DOM unavailable');
         } catch (_) {
-            alert('The print preview could not be prepared. Reload the eBay page and check the userscript.');
+            alert('The print preview could not be prepared safely in this userscript manager. Check its browser permissions.');
             return false;
         }
         let popup = null;
-        // Both the open and navigation occur synchronously in the trusted
-        // originating gesture. Open a fresh blank window first to avoid
-        // browser-specific handling of Blob URLs passed directly to open().
-        // If native ownership validation is unavailable, select the original
-        // direct-Blob route before invoking open, without privileged recall.
-        // Never retry a denied/null/throwing call using another opener or API.
-        let blankRoute = false;
-        try { blankRoute = Boolean(domView.call(document)) && typeof domURL.call(document) === 'string'; }
-        catch (_) { /* Native ownership checks are inaccessible in this realm. */ }
-        try { popup = window.open(blankRoute ? 'about:blank' : url, '_blank', 'width=850,height=900'); }
-        catch (_) { /* Treat as refused; there may be no safe handle to close. */ }
+        try { popup = window.open('about:blank', '_blank', 'width=850,height=900'); }
+        catch (_) { /* Denied/throwing call: never retry with another opener. */ }
         if (!popup) {
-            URL.revokeObjectURL(url);
             alert('Print preview could not open. Check this eBay site’s pop-up permission and the userscript manager, then try again.');
             return false;
         }
-        if (blankRoute) {
-            let ownedBlank = false;
-            try {
-                // Never navigate or close a returned handle that is not a new
-                // blank child of this page. Native DOM brands reject imitations.
-                if (popup === window || popup.closed ||
-                    !nativePopupDocument(popup, 'about:blank') || popup.location.href !== 'about:blank') throw new Error('Unexpected popup handle');
-                const parent = popup.opener;
-                if (parent !== window && parent?.document !== document) throw new Error('Unowned popup');
-                ownedBlank = true;
-                popup.opener = null;
-                if (popup.opener !== null) throw new Error('Cannot detach popup opener');
-                popup.location.replace(url);
-            } catch (_) {
-                if (ownedBlank) { try { popup.close(); } catch (_) {} }
-                URL.revokeObjectURL(url);
-                alert('The print window could not be prepared safely. Check this eBay site’s pop-up permission and the userscript manager.');
-                return false;
+        let ownedBlank = false;
+        try {
+            // Validate actual native Document/WindowProxy, initial blank and
+            // opener relationship before writing any content or closing.
+            const doc = nativePopupDocument(popup, 'about:blank');
+            if (popup === window || popup.closed || !doc || popup.location.href !== 'about:blank') throw new Error('Unexpected popup handle');
+            const parent = popup.opener;
+            if (parent !== window && parent?.document !== document) throw new Error('Unowned popup');
+            ownedBlank = true;
+            const root = domRoot.call(doc);
+            popup.opener = null;
+            if (popup.opener !== null) throw new Error('Cannot detach popup opener');
+            buildPreview(doc, popup, root, copyMode, data);
+            if (nativePopupDocument(popup, 'about:blank') !== doc || domRoot.call(doc) !== root ||
+                popup.location.href !== 'about:blank' || !nativeReady(doc)) throw new Error('Preview changed');
+            if (nativeCacheAvailable() && settingsCacheAvailable()) {
+                try { bindSettingsCache(popup, doc, root); } catch (_) { /* Ordinary preview remains usable. */ }
             }
-        } else {
-            // Compatibility with the original direct Blob navigation, with
-            // no additional popup attempt or manager-cache access.
-            try { popup.opener = null; } catch (_) {}
+            return true;
+        } catch (_) {
+            if (ownedBlank) { try { popup.close(); } catch (_) {} }
+            alert('The print window could not be prepared safely. Check this site’s pop-up permission and userscript manager; inherited browser policy may prevent a local preview.');
+            return false;
         }
-        const cleanup = setInterval(() => {
-            if (popup.closed) {
-                clearInterval(cleanup);
-                URL.revokeObjectURL(url);
-            }
-        }, 2000);
-        if (blankRoute && nativeCacheAvailable() && settingsCacheAvailable()) {
-            let attempts = 0;
-            // A Blob document navigates asynchronously. Keep this short-lived
-            // polling separate from the existing Blob URL cleanup.
-            const ready = setInterval(() => {
-                if (popup.closed || ++attempts > 100 || bindSettingsCache(popup, url)) clearInterval(ready);
-            }, 100);
-        }
-        return true;
     }
 
     // Preserve normal single-click behavior. Only consume successful double clicks.
@@ -1075,34 +1156,100 @@ input[type=file] { max-width: 250px; }
             return visible(area) && fields.length > 0 && fields.every(visible);
         });
     }
-    function refreshPrintButtons() {
+    const pairStyles = { display: 'inline-flex', 'flex-wrap': 'nowrap', 'align-items': 'center',
+        'column-gap': '0.3em', 'white-space': 'nowrap', 'vertical-align': 'middle' };
+    function restoreParentStyle(item) {
+        if (!item.originalStyles) return;
+        const style = item.parent.style;
+        for (const [name, previous] of item.originalStyles) {
+            // Respect changes made by eBay while the action was present.
+            if (style.getPropertyValue(name) !== pairStyles[name] || style.getPropertyPriority(name)) continue;
+            if (previous.value) style.setProperty(name, previous.value, previous.priority);
+            else style.removeProperty(name);
+        }
+        item.originalStyles = null;
+    }
+    function removeBreak(item) {
+        if (item.breakNode?.isConnected) item.breakNode.remove();
+        item.breakNode = null;
+    }
+    function disposePrintPair(copy, item) {
+        if (item.button.isConnected) item.button.remove();
+        removeBreak(item);
+        restoreParentStyle(item);
+        printButtons.delete(copy);
+    }
+    function alignPrintPair(copy, item, reflow = false) {
+        const { parent, button } = item;
+        // If the site's existing wrapper contains only Copy and our action,
+        // style that isolated wrapper as a single non-wrapping pair. Never
+        // reparent the native Copy: React may remove it from its original parent.
+        const isolated = !['body', 'html'].includes(parent.tagName?.toLowerCase()) &&
+            !parent.classList?.contains('address') &&
+            [...parent.childNodes].every(node => node === copy || node === button || node === item.breakNode ||
+                (node.nodeType === 3 && !node.textContent.trim()));
+        if (isolated && !item.originalStyles) {
+            item.originalStyles = new Map(Object.keys(pairStyles).map(name => [name, {
+                value: parent.style.getPropertyValue(name), priority: parent.style.getPropertyPriority(name)
+            }]));
+            for (const [name, value] of Object.entries(pairStyles)) parent.style.setProperty(name, value);
+        } else if (!isolated) restoreParentStyle(item);
+        if (isolated) { removeBreak(item); return; }
+        if (reflow) { removeBreak(item); item.failedWidth = null; }
+        const a = copy.getBoundingClientRect(), b = button.getBoundingClientRect();
+        const sameRow = a.width && b.width && Math.abs((a.top + a.bottom) / 2 - (b.top + b.bottom) / 2) <= Math.max(2, Math.min(a.height, b.height) / 2);
+        if (sameRow) return;
+        // In a multi-child wrapping flex row, a zero-height break before Copy
+        // keeps both adjacent siblings on the same *next* row if they fit.
+        // Do not move native nodes or change unrelated controls' styles.
+        const style = getComputedStyle(parent);
+        const available = parent.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
+        const gap = parseFloat(style.columnGap) || 0;
+        if (item.breakNode || !['flex', 'inline-flex'].includes(style.display) ||
+            style.flexWrap === 'nowrap' || !String(style.flexDirection).startsWith('row') ||
+            !a.width || !b.width || a.width + b.width + gap + 4 > available || item.failedWidth === available) return;
+        const breaker = document.createElement('span');
+        breaker.setAttribute('aria-hidden', 'true');
+        breaker.setAttribute('data-ebay-web-assistant-break', 'true');
+        breaker.style.cssText = 'flex:0 0 100%; height:0; min-height:0; margin:0; padding:0; border:0; pointer-events:none;';
+        parent.insertBefore(breaker, copy);
+        item.breakNode = breaker;
+        const afterA = copy.getBoundingClientRect(), afterB = button.getBoundingClientRect();
+        if (Math.abs((afterA.top + afterA.bottom) / 2 - (afterB.top + afterB.bottom) / 2) > Math.max(2, Math.min(afterA.height, afterB.height) / 2)) {
+            // Too narrow or unusual page layout: no overlapping overlay.
+            removeBreak(item); item.failedWidth = available;
+        }
+    }
+    function refreshPrintButtons(reflow = false) {
         const copies = new Set(hasVisibleAddress() ? [...document.querySelectorAll(COPY_BUTTON)].filter(copy =>
             visible(copy) && !copy.disabled && copy.getAttribute('aria-disabled') !== 'true') : []);
-        for (const [copy, button] of printButtons) {
-            if (!copies.has(copy) || !button.isConnected || button.previousElementSibling !== copy) {
-                if (button.isConnected) button.remove();
-                printButtons.delete(copy);
-            }
+        for (const [copy, item] of printButtons) {
+            if (!copies.has(copy) || !item.button.isConnected || copy.parentNode !== item.parent ||
+                item.button.previousElementSibling !== copy) disposePrintPair(copy, item);
         }
         for (const copy of copies) {
-            if (printButtons.has(copy)) continue;
-            const button = document.createElement('button');
+            if (printButtons.has(copy)) { alignPrintPair(copy, printButtons.get(copy), reflow); continue; }
+            if (!copy.parentNode) continue;
+            const parent = copy.parentNode, button = document.createElement('button');
             button.type = 'button';
             button.textContent = 'Print preview';
             button.title = 'eBay Web Assistant · Open a local print preview';
             button.setAttribute('data-ebay-web-assistant-print', 'true');
-            button.style.cssText = 'font: inherit; margin-inline-start: 0.5em; padding: 0.15em 0.5em;';
+            button.style.cssText = 'display:inline-block; flex:0 0 auto; margin-inline-start:0.25em; white-space:nowrap; font:inherit; font-size:0.82em; line-height:1.2; padding:0.15em 0.4em;';
             addGestureListener(button, 'click', event => {
                 if (!trustedGesture(event) || event.detail > 1 || !visible(copy) || !hasVisibleAddress()) return;
                 event.stopPropagation();
                 if (openPrintPopup(copy, true)) event.preventDefault();
             });
-            copy.insertAdjacentElement('afterend', button);
-            printButtons.set(copy, button);
+            parent.insertBefore(button, copy.nextSibling);
+            const item = { parent, button, originalStyles: null, breakNode: null, failedWidth: null };
+            printButtons.set(copy, item);
+            alignPrintPair(copy, item);
         }
     }
     try {
         refreshPrintButtons();
+        if (typeof window.addEventListener === 'function') window.addEventListener('resize', () => { try { refreshPrintButtons(true); } catch (_) {} });
         if (typeof MutationObserver === 'function' && document.body) {
             let pending = false;
             const observer = new MutationObserver(() => {

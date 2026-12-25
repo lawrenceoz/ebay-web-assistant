@@ -21,6 +21,9 @@ The current candidate is an experimental source preview; it is not a stable rele
 - [x] RC8 activation/button, hidden-address, ownership, trust and one-opening synthetic regression checks.
 - [x] Verify RC8 updated Chromium browser suite in clean CI ([passing CI run](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51850246911)).
 - [ ] Retest reported Vivaldi no-response behavior in a real userscript manager (Chrome comparison).
+- [x] RC9 about:blank DOM-only, native cache identities and original-parent Copy pairing synthetic checks.
+- [ ] Verify RC9 updated Chromium browser suite in clean CI.
+- [ ] Retest permanent about:blank preview in a real Vivaldi workspace and verify the real adjacent buttons.
 - [ ] Verify actual userscript-manager storage permissions/cache lifecycle.
 - [ ] Confirm carrier requirements before using the optional unsigned declaration; never present it as verified official approval.
 - [ ] Confirm actual eBay Australia selectors and physical-printer output with authorized testing.
