@@ -35,8 +35,10 @@ async function fixture(t, { fields = defaultFields, second = null, phone = '0000
             return;
         }
         await route.fulfill({
-            contentType: 'text/html',
-            body: '<!doctype html><title>Synthetic order fixture (not live eBay)</title><link rel="icon" href="data:,">' +
+            // Playwright encodes this fixture string as UTF-8. Declare it
+            // explicitly so Chromium does not decode Unicode as Windows-1252.
+            contentType: 'text/html; charset=utf-8',
+            body: '<!doctype html><meta charset="utf-8"><title>Synthetic order fixture (not live eBay)</title><link rel="icon" href="data:,">' +
                 '<div class="address" id="primary">' + fieldsMarkup(fields) + '</div>' +
                 (second ? '<div class="address" id="secondary">' + fieldsMarkup(second) + '</div>' : '') +
                 (phone ? '<div class="phone ship-itm"><span class="tooltip__host clickable">' + html(phone) + '</span></div>' : '') +
@@ -418,7 +420,12 @@ test('mixed-case identifier rows separately hide in rotated mode without affecti
 test('identifier escaping, blank/embedded prefix preservation, missing phone, and missing street refusal', async t => {
     const fields = ['Example Recipient', 'eBay: EXAMPLE-文字 & <img src=x onerror=alert(1)> </script>', 'eBay:', 'Example eBay: Shop', '8 Sample Road', 'Exampleville', 'NSW', '2000'];
     const { page, unexpected } = await fixture(t, { fields, phone: '' });
+    // Check the fixture before the actual userscript reads it, then the Blob
+    // preview; the Unicode payload must round-trip unchanged and escaped.
+    assert.equal(await page.evaluate(() => document.characterSet), 'UTF-8');
+    assert.equal(await page.locator('#primary .tooltip__host.clickable').nth(1).textContent(), fields[1]);
     const popup = await openPopup(page);
+    assert.equal(await popup.evaluate(() => document.characterSet), 'UTF-8');
     assert.equal(await popup.locator('.ebay-identifier').count(), 1);
     assert.equal(await popup.locator('.ebay-identifier').textContent(), fields[1]);
     assert.deepEqual(await popup.locator('.street-line').allTextContents(), ['eBay:', 'Example eBay: Shop', '8 Sample Road']);
