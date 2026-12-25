@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const { chromium } = require('playwright');
 
 const script = path.join(__dirname, '..', 'ebay-web-assistant.user.js');
+const CACHE_KEY = 'ebay-web-assistant:remembered-settings:v2';
 const fixtureUrl = 'https://www.ebay.com.au/mesh/ord/details?synthetic-fixture=1';
 const defaultFields = ['Example McName', 'PO BOX 000', 'Darwin', 'Northern Territory', '0800', 'Australia'];
 let browser;
@@ -66,6 +67,9 @@ async function openPopup(page, trigger = '#copy span') {
     await popup.waitForLoadState('domcontentloaded');
     await popup.locator('#page').waitFor();
     await popup.waitForFunction(() => !!document.querySelector('#addresses').style.left);
+    if (await page.evaluate(() => typeof window.GM_getValue === 'function')) {
+        await popup.waitForFunction(() => !document.getElementById('remember-settings').disabled);
+    }
     return popup;
 }
 async function readInline(popup, field) {
@@ -180,9 +184,9 @@ test('five/six fields without country, preserve suffix ambiguity and omit absent
     assert.equal(await popup.locator('.locality').textContent(), 'Town, NSW 2000');
     assert.equal(await popup.locator('.phone-number').isVisible(), false);
 });
-test('validated recipient country starts hidden, prints on demand, collapses and keeps placement without storage', async t => {
+test('validated recipient country starts hidden, prints on demand, collapses and remembers only visibility', async t => {
     const fields = ['Example Recipient', '8 Sample Road', 'Town', 'NSW', '2000', 'aU'];
-    const { page, unexpected } = await fixture(t, { fields });
+    const { page, unexpected } = await fixture(t, { fields, gmCache: {} });
     const popup = await openPopup(page);
     const country = popup.locator('#recipient-country');
     const toggle = popup.locator('#show-country');
@@ -210,9 +214,10 @@ test('validated recipient country starts hidden, prints on demand, collapses and
     await toggle.check();
     assert.ok((await block.boundingBox()).width > rotatedBaseline.width);
     await assertXY(popup, 30, 40);
-    await popup.locator('#save-settings').click();
-    const stored = await popup.evaluate(() => localStorage.getItem('ebay-web-assistant:print-settings:v1'));
-    assert.doesNotMatch(stored, /country|Australia/i);
+    // Trusted control changes save automatically.
+    const stored = await page.evaluate(key => window.__gmCache[key], CACHE_KEY);
+    assert.equal(stored.flags['show-country'], true);
+    assert.doesNotMatch(JSON.stringify(stored), /Australia|Example Recipient|Town/);
     await country.click({ button: 'right' });
     assert.equal(await toggle.isChecked(), false);
     assert.equal(await country.boundingBox(), null);
@@ -221,8 +226,13 @@ test('validated recipient country starts hidden, prints on demand, collapses and
     await toggle.check();
     await popup.close();
     const fresh = await openPopup(page, '#primary span:first-child');
-    assert.equal(await fresh.locator('#show-country').isChecked(), false);
+    assert.equal(await fresh.locator('#show-country').isChecked(), true);
+    assert.equal(await fresh.locator('#recipient-country').isVisible(), true);
+    await fresh.locator('#show-country').uncheck();
     assert.equal(await fresh.locator('#recipient-country').boundingBox(), null);
+    await fresh.close();
+    const freshOff = await openPopup(page);
+    assert.equal(await freshOff.locator('#show-country').isChecked(), false);
     assert.deepEqual(unexpected, []);
     const inferred = await fixture(t, { fields: fields.slice(0, -1) });
     const inferredPopup = await openPopup(inferred.page);
@@ -282,7 +292,7 @@ test('pointer drag, Escape and right-click optional fields remain functional', a
     assert.equal(await popup.locator('#delivery-template').inputValue(), 'none');
 });
 test('paper presets, custom bounds, save layout only, and print stylesheet', async t => {
-    const { page } = await fixture(t);
+    const { page } = await fixture(t, { gmCache: {} });
     const popup = await openPopup(page);
     await popup.locator('#paper').selectOption('DL');
     assert.equal(await popup.locator('#page').evaluate(e => e.style.width), '220mm');
@@ -298,11 +308,12 @@ test('paper presets, custom bounds, save layout only, and print stylesheet', asy
     await popup.locator('#paper-height').fill('110');
     await popup.locator('#font-size').fill('12');
     await setXY(popup, 30, 25);
-    await popup.locator('#save-settings').click();
+    // Trusted control changes save automatically.
     assert.equal(await popup.locator('#page').evaluate(e => e.style.width), '240mm');
     assert.equal(await popup.locator('#page').evaluate(e => e.style.height), '110mm');
-    const stored = await popup.evaluate(() => JSON.parse(localStorage.getItem('ebay-web-assistant:print-settings:v1')));
-    assert.deepEqual(stored, { paper: 'custom', width: 240, height: 110, font: 12, preset: 'original', layoutVersion: 2, placement: { x: 30, y: 25, rotation: 0 } });
+    const stored = await page.evaluate(key => window.__gmCache[key], CACHE_KEY);
+    assert.equal(stored.paper, 'custom'); assert.equal(stored.font, 12);
+    assert.deepEqual(stored.placements, [{ paper: 'custom', width: 240, height: 110, preset: 'original', x: 30, y: 25, rotation: 0 }]);
     await popup.evaluate(() => { window.printCalls = 0; window.print = () => window.printCalls++; window.confirm = () => true; });
     await popup.locator('#paper-width').fill('50');
     await popup.locator('#print').click();
@@ -352,8 +363,8 @@ test('blocked popup reports failure and releases Blob URL', async t => {
     assert.equal(await page.evaluate(() => window.revocations), 1);
 });
 
-test('opt-in templates use fixed text, reject hostile option values and never persist phone/notes', async t => {
-    const { page, unexpected } = await fixture(t);
+test('fixed templates reject hostile values; only phone visibility preference is remembered', async t => {
+    const { page, unexpected } = await fixture(t, { gmCache: {} });
     await page.evaluate(() => localStorage.setItem('ebay-web-assistant:print-settings:v1', JSON.stringify({
         paper: 'A4', width: 210, height: 297, font: 16, showPhone: true, note: 'not a supported setting', handling: 'no-bend'
     })));
@@ -380,20 +391,20 @@ test('opt-in templates use fixed text, reject hostile option values and never pe
     await popup.locator('#delivery-template').selectOption('safe-place');
     assert.equal(await popup.locator('#delivery-note').textContent(), await popup.locator('#delivery-template option:checked').textContent());
     await popup.locator('#handling-template').selectOption('care');
-    await popup.locator('#save-settings').click();
-    const stored = await popup.evaluate(() => JSON.parse(localStorage.getItem('ebay-web-assistant:print-settings:v1')));
-    assert.deepEqual(Object.keys(stored).sort(), ['font', 'height', 'layoutVersion', 'paper', 'placement', 'preset', 'width']);
-    assert.deepEqual(Object.keys(stored.placement).sort(), ['rotation', 'x', 'y']);
+    // Trusted control changes save automatically.
+    const stored = await page.evaluate(key => window.__gmCache[key], CACHE_KEY);
+    assert.equal(stored.flags['show-phone'], true);
+    assert.doesNotMatch(JSON.stringify(stored), /0000 000 000|safe-place|no-bend|ring-bell|care/);
     await popup.close();
     const next = await openPopup(page);
-    assert.equal(await next.locator('#phone-number').isVisible(), false);
+    assert.equal(await next.locator('#phone-number').isVisible(), true);
     assert.equal(await next.locator('#delivery-note').isVisible(), false);
     assert.equal(await next.locator('#handling-label').isVisible(), false);
     assert.deepEqual(unexpected, []);
 });
 
 test('visible X/Y measure the transformed address box and remain after font/label/print; reject invalid values', async t => {
-    const { page } = await fixture(t);
+    const { page } = await fixture(t, { gmCache: {} });
     const popup = await openPopup(page, '#primary span:first-child');
     await setXY(popup, 24.5, 35.6);
     await assertXY(popup, 24.5, 35.6);
@@ -402,10 +413,10 @@ test('visible X/Y measure the transformed address box and remain after font/labe
     await assertXY(popup, 24.5, 35.6);
     await popup.locator('#handling-template').selectOption('care');
     await assertXY(popup, 24.5, 35.6);
-    await popup.locator('#save-settings').click();
+    // Trusted control changes save automatically.
     await setXY(popup, 30, 45);
     await popup.keyboard.press('Escape');
-    await assertXY(popup, 24.5, 35.6);
+    await assertXY(popup, 30, 45); // deliberate adjustments become the remembered reset
     await popup.evaluate(() => { window.printCalls = 0; window.print = () => window.printCalls++; window.confirm = () => true; });
     await popup.locator('#position-x').fill('');
     await popup.locator('#print').click();
@@ -421,7 +432,7 @@ test('visible X/Y measure the transformed address box and remain after font/labe
 
 test('normal identifier row right-click fully collapses it and the following address moves up', async t => {
     const fields = ['Example Recipient', 'eBay: EXAMPLE-000', '8 Sample Road', 'Exampleville', 'NSW', '2000', 'Australia'];
-    const { page, unexpected } = await fixture(t, { fields });
+    const { page, unexpected } = await fixture(t, { fields, gmCache: {} });
     const popup = await openPopup(page);
     await setXY(popup, 30, 35);
     await popup.locator('#show-phone').check();
@@ -448,13 +459,14 @@ test('normal identifier row right-click fully collapses it and the following add
     });
     assert.equal(native, false);
     assert.equal(await street.isVisible(), true);
-    await popup.locator('#save-settings').click();
-    const stored = await popup.evaluate(() => localStorage.getItem('ebay-web-assistant:print-settings:v1'));
-    assert.doesNotMatch(stored, /EXAMPLE-000|identifier|hidden/);
+    // Trusted control changes save automatically.
+    const stored = await page.evaluate(key => window.__gmCache[key], CACHE_KEY);
+    assert.doesNotMatch(JSON.stringify(stored), /EXAMPLE-000|identifier|hidden/);
+    assert.equal(stored.flags['show-id'], true);
     await popup.close();
     const again = await openPopup(page);
     assert.equal(await again.locator('.ebay-identifier').isVisible(), true);
-    assert.equal(await again.locator('#phone-number').isVisible(), false);
+    assert.equal(await again.locator('#phone-number').isVisible(), true);
     assert.deepEqual(unexpected, []);
 });
 
@@ -503,7 +515,7 @@ test('identifier escaping, blank/embedded prefix preservation, missing phone, an
 });
 
 test('legacy centered default migrates to Original while its saved calibration remains selectable', async t => {
-    const { page } = await fixture(t);
+    const { page } = await fixture(t, { gmCache: {} });
     await page.evaluate(() => localStorage.setItem('ebay-web-assistant:print-settings:v1', JSON.stringify({
         paper: 'A4', width: 210, height: 297, font: 16, preset: 'general', placement: { x: 44, y: 66, rotation: 0 }
     })));
@@ -511,9 +523,29 @@ test('legacy centered default migrates to Original while its saved calibration r
     assert.equal(await popup.locator('#layout').inputValue(), 'original');
     await expectNearMm(await readInline(popup, 'left'), 26);
     await expectNearMm(await readInline(popup, 'top'), 120);
-    await popup.locator('#layout').selectOption('general');
+    const layout = popup.locator('#layout');
+    await layout.evaluate(node => {
+        window.layoutChangeTrust = [];
+        node.addEventListener('change', event => window.layoutChangeTrust.push(event.isTrusted));
+    });
+    // Playwright selectOption dispatches a synthetic change. It may change
+    // the displayed layout but must never authorize privileged persistence.
+    await layout.selectOption('general');
     await assertXY(popup, 44, 66);
-    await popup.locator('#save-settings').click();
+    assert.equal(await page.evaluate(key => window.__gmCache[key], CACHE_KEY), undefined);
+    assert.deepEqual(await popup.evaluate(() => window.layoutChangeTrust), [false]);
+    await layout.selectOption('original');
+    // Actual native keyboard selection dispatches a trusted browser change.
+    await layout.focus();
+    await layout.press('End');
+    await layout.press('Tab');
+    assert.equal(await layout.inputValue(), 'general');
+    assert.equal((await popup.evaluate(() => window.layoutChangeTrust)).at(-1), true);
+    await assertXY(popup, 44, 66);
+    const saved = await page.evaluate(key => window.__gmCache[key], CACHE_KEY);
+    assert.equal(saved.preset, 'general');
+    assert.deepEqual(saved.placements, [{ paper: 'A4', preset: 'general', width: 210, height: 297, rotation: 0, x: 44, y: 66 }]);
+    assert.equal(await page.evaluate(() => localStorage.getItem('ebay-web-assistant:print-settings:v1')), null);
     await popup.close();
     const again = await openPopup(page);
     assert.equal(await again.locator('#layout').inputValue(), 'general');
@@ -525,7 +557,7 @@ test('sender default check, plain-text top-left placement independent of rotated
     const popup = await openPopup(page, '#primary span:first-child');
     assert.equal(await popup.locator('#show-sender').isChecked(), true);
     assert.equal(await popup.locator('#sender-address').isVisible(), false);
-    assert.equal(await popup.locator('#save-sender').isDisabled(), true);
+    assert.equal(await popup.locator('#remember-settings').isDisabled(), true);
     const sender = 'Example Sender\nPO BOX 000\nEXAMPLE-文字 & <img src=x onerror=alert(1)>';
     await popup.locator('#sender-input').fill(sender);
     assert.equal(await popup.locator('#sender-address').isVisible(), true);
@@ -563,7 +595,7 @@ test('sender default check, plain-text top-left placement independent of rotated
     await popup.locator('#sender-input').fill('');
     assert.equal(await popup.locator('#sender-label').isVisible(), false);
     await popup.locator('#sender-input').fill(sender);
-    await popup.locator('#save-settings').click();
+    // Trusted control changes save automatically.
     const stored = await popup.evaluate(() => JSON.stringify(Object.fromEntries(Object.entries(localStorage))));
     assert.doesNotMatch(stored, /Example Sender|EXAMPLE-文字|sender-address/);
     await popup.evaluate(() => { window.printCalls = 0; window.print = () => window.printCalls++; window.confirm = () => true; });
@@ -576,32 +608,108 @@ test('sender default check, plain-text top-left placement independent of rotated
     assert.deepEqual(unexpected, []);
 });
 
-test('sender cache is manager-scoped with trusted click Save/Clear and automatic recall in the next popup', async t => {
-    const key = 'ebay-web-assistant:sender-address:v1';
-    const { page, unexpected } = await fixture(t, { gmCache: { [key]: 'Example Sender\nPO BOX 000' } });
+test('automatic settings are manager-scoped, trusted-only, recall and opt-out clear all retained data', async t => {
+    const legacyKey = 'ebay-web-assistant:sender-address:v1';
+    const { page, unexpected } = await fixture(t, { gmCache: { [legacyKey]: 'Example Sender\nPO BOX 000' } });
+    const read = () => page.evaluate(key => window.__gmCache[key], CACHE_KEY);
     const popup = await openPopup(page);
-    await popup.waitForFunction(() => !document.getElementById('save-sender').disabled);
+    assert.equal(await popup.locator('#remember-settings').isChecked(), true);
     assert.equal(await popup.locator('#sender-input').inputValue(), 'Example Sender\nPO BOX 000');
     assert.equal(await popup.locator('#sender-address').isVisible(), true);
+    assert.equal(await read(), undefined);
+    await popup.locator('#sender-input').evaluate(node => { node.value = 'Synthetic fake'; node.dispatchEvent(new Event('input', { bubbles: true })); });
+    assert.equal(await read(), undefined);
     const edited = 'Example Return\nEXAMPLE-文字 & <img src=x>';
     await popup.locator('#sender-input').fill(edited);
-    await popup.locator('#save-sender').evaluate(button => button.click()); // untrusted synthetic click
-    assert.equal(await page.evaluate(key => window.__gmCache[key], key), 'Example Sender\nPO BOX 000');
-    await popup.locator('#save-sender').click(); // trusted browser input
-    assert.equal(await page.evaluate(key => window.__gmCache[key], key), edited);
-    await popup.close();
-    const again = await openPopup(page, '#primary span:first-child');
-    await again.waitForFunction(() => !document.getElementById('save-sender').disabled);
-    assert.equal(await again.locator('#sender-address').textContent(), 'From: ' + edited);
-    assert.equal(await again.locator('#sender-input').inputValue(), edited);
-    assert.equal(await again.locator('#show-sender').isChecked(), true);
-    await again.locator('#clear-sender').evaluate(button => button.click());
-    assert.equal(await page.evaluate(key => window.__gmCache[key], key), edited);
-    await again.locator('#clear-sender').click();
-    assert.equal(await page.evaluate(key => Object.hasOwn(window.__gmCache, key), key), false);
-    assert.equal(await again.locator('#sender-address').boundingBox(), null);
-    assert.equal(await again.locator('#sender-label').isVisible(), false);
-    assert.equal(await again.locator('#sender-input').inputValue(), '');
+    assert.equal((await read()).sender, edited);
+    assert.equal(await page.evaluate(key => Object.hasOwn(window.__gmCache, key), legacyKey), false);
+    await popup.locator('#show-country').check();
+    await popup.locator('#show-phone').check();
+    await popup.locator('#show-aviation').check();
+    await popup.locator('#delivery-template').selectOption('safe-place');
+    await popup.locator('#handling-template').selectOption('care');
+    await popup.locator('#paper').selectOption('C5');
+    await setXY(popup, 35, 45);
+    const cached = await read();
+    assert.equal(cached.flags['show-country'], true); assert.equal(cached.flags['show-phone'], true); assert.equal(cached.flags['show-aviation'], true);
+    assert.doesNotMatch(JSON.stringify(cached), /Australia|Darwin|0000 000 000|safe-place|care/);
+    assert.equal(await popup.evaluate(() => localStorage.getItem('ebay-web-assistant:print-settings:v1')), null);
+    const rotated = await openPopup(page, '#primary span:first-child');
+    assert.equal(await rotated.locator('#rotation').inputValue(), '90');
+    assert.equal(await rotated.locator('#sender-address').textContent(), 'From: ' + edited);
+    assert.equal(await rotated.locator('#show-country').isChecked(), true);
+    assert.equal(await rotated.locator('#show-phone').isChecked(), true);
+    assert.equal(await rotated.locator('#show-aviation').isChecked(), true);
+    assert.equal(await rotated.locator('#delivery-template').inputValue(), 'none');
+    assert.equal(await rotated.locator('#handling-template').inputValue(), 'none');
+    await setXY(rotated, 20, 30);
+    assert.equal((await read()).placements.length, 2);
+    const normalAgain = await openPopup(page);
+    await assertXY(normalAgain, 35, 45);
+    const stale = await openPopup(page);
+    await normalAgain.locator('#clear-settings').evaluate(button => button.click());
+    assert.equal((await read()).remember, true);
+    await normalAgain.locator('#remember-settings').uncheck();
+    assert.deepEqual(await read(), { remember: false });
+    assert.equal(await normalAgain.locator('#sender-input').inputValue(), edited);
+    await normalAgain.locator('#sender-input').fill('Example Current Only');
+    assert.deepEqual(await read(), { remember: false });
+    await rotated.locator('#font-size').fill('17'); await rotated.locator('#font-size').press('Tab');
+    assert.deepEqual(await read(), { remember: false }); // stale popup cannot re-enable
+    const off = await openPopup(page);
+    assert.equal(await off.locator('#remember-settings').isChecked(), false);
+    assert.equal(await off.locator('#sender-input').inputValue(), '');
+    assert.equal(await off.locator('#paper').inputValue(), 'A4');
+    await off.locator('#sender-input').fill('Example New Sender');
+    await off.locator('#remember-settings').check();
+    assert.equal((await read()).sender, 'Example New Sender');
+    const newRevision = (await read()).revision;
+    await stale.locator('#font-size').fill('22'); await stale.locator('#font-size').press('Tab');
+    assert.equal((await read()).sender, 'Example New Sender');
+    assert.equal((await read()).revision, newRevision);
+    assert.equal(await stale.locator('#remember-settings').isChecked(), false);
+    await stale.locator('#clear-settings').click();
+    assert.deepEqual(await read(), { remember: false }); // explicit clear remains effective from stale preview
+
+
+    await off.locator('#clear-settings').click();
+    assert.deepEqual(await read(), { remember: false });
+    assert.equal(await off.locator('#sender-input').inputValue(), 'Example New Sender');
+    assert.equal(await off.locator('#remember-settings').isChecked(), false);
+    assert.deepEqual(unexpected, []);
+});
+
+test('grouped toolbar fits narrow viewport, global eBay ID toggles all rows and remembers preference only', async t => {
+    const fields = ['Example Recipient', 'eBay: EXAMPLE-000', 'EBAY: EXAMPLE-001', '8 Sample Road', 'Exampleville', 'NSW', '2000', 'Australia'];
+    const { page, unexpected } = await fixture(t, { fields, gmCache: {} });
+    const popup = await openPopup(page);
+    await popup.setViewportSize({ width: 360, height: 640 });
+    assert.equal(await popup.locator('.control-group').count(), 4);
+    assert.ok(await popup.locator('.toolbar').evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+    assert.equal(await popup.locator('#show-id').isChecked(), true);
+    const rows = popup.locator('.ebay-identifier'), street = popup.locator('.street-line').first();
+    assert.equal(await rows.count(), 2);
+    const before = await street.evaluate(node => node.getBoundingClientRect().top - document.getElementById('page').getBoundingClientRect().top);
+    const total = (await rows.nth(0).boundingBox()).height + (await rows.nth(1).boundingBox()).height;
+    await popup.locator('#show-id').uncheck();
+    assert.equal(await rows.nth(0).boundingBox(), null); assert.equal(await rows.nth(1).boundingBox(), null);
+    const after = await street.evaluate(node => node.getBoundingClientRect().top - document.getElementById('page').getBoundingClientRect().top);
+    assert.ok(Math.abs(before - after - total) < 1);
+    await popup.locator('#show-id').check();
+    assert.equal(await rows.nth(0).isVisible(), true); assert.equal(await rows.nth(1).isVisible(), true);
+    await rows.nth(0).click({button: 'right'});
+    assert.equal(await rows.nth(0).boundingBox(), null); assert.equal(await rows.nth(1).isVisible(), true);
+    assert.equal(await popup.locator('#show-id').isChecked(), true);
+    await popup.locator('#show-id').uncheck(); await popup.locator('#show-id').check();
+    assert.equal(await rows.nth(0).isVisible(), true);
+    await popup.locator('#show-id').uncheck();
+    const cached = await page.evaluate(key => window.__gmCache[key], CACHE_KEY);
+    assert.equal(cached.flags['show-id'], false); assert.doesNotMatch(JSON.stringify(cached), /EXAMPLE-000|EXAMPLE-001|hidden/);
+    const rotated = await openPopup(page, '#primary span:first-child');
+    assert.equal(await rotated.locator('#show-id').isChecked(), false);
+    assert.equal(await rotated.locator('.ebay-identifier').nth(0).boundingBox(), null);
+    await rotated.locator('#show-id').check();
+    assert.equal(await rotated.locator('.ebay-identifier').nth(0).isVisible(), true);
     assert.deepEqual(unexpected, []);
 });
 
@@ -624,11 +732,11 @@ test('optional code-only unsigned aviation SVG prints with signature line, no re
         const geometry = await popup.locator('#signing-hand-icon').evaluate(node => {
             const b = node.getBBox();
             const m = node.transform.baseVal.getItem(0).matrix;
-            return { x: b.x + m.e, y: b.y + m.f, width: b.width, height: b.height };
+            return { x: b.x * m.a + m.e, y: b.y * m.d + m.f, width: b.width * m.a, height: b.height * m.d };
         });
         assert.ok(geometry.width >= 43 && geometry.height >= 30, 'recognizable hand/pen silhouette: ' + JSON.stringify(geometry));
         assert.ok(geometry.x >= 344 && geometry.x + geometry.width <= 391 &&
-            geometry.y >= 27 && geometry.y + geometry.height <= 62,
+            geometry.y >= 28.5 && geometry.y <= 29.8 && geometry.y + geometry.height <= 62,
             'Signing hand should fit the available right-hand signature space: ' + JSON.stringify(geometry));
         const lineEnd = Number(await popup.locator('#aviation-declaration line').getAttribute('x2'));
         assert.ok(lineEnd <= geometry.x, 'dashed signature line must not overlap the hand');

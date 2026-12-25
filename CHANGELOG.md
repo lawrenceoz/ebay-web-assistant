@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.0-rc.7 — experimental preview candidate
+
+- Align the SVG signing-hand silhouette placement to the supplied reference; retain the exact declaration line breaks and empty signature line.
+- Group the responsive toolbar into paper/layout, printed details, sender, and settings/print sections. Add a checked-by-default global eBay ID checkbox while retaining independent row hiding.
+- Add a single default-on Remember settings option. Trusted changes automatically recall/save generic layout, deliberate calibration by orientation, global display flags and the seller’s own bounded sender text through userscript-manager storage. Notes, handling, images and buyer fields are never saved.
+- Clear or disable remembering to erase the cached settings/sender while keeping the current preview; retain only an off marker. Migrate old generic geometry and the legacy manager sender; block stale open previews from silently overwriting newer settings. No page-origin writes.
+- Extend the exact-entry and browser regressions for grouped controls, identifier visibility and full collapse, trusted events, automatic recall, stale-preview protection, opt-out, migration and hand geometry. 27 local tests passed; updated Chromium CI pending.
+
 ## 1.4.0-rc.6 — experimental preview candidate
 
 - Match the exact five body-text line breaks of the supplied unsigned declaration while keeping the code-drawn hand, empty signature line, full wording and print geometry.
