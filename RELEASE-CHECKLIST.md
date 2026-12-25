@@ -7,7 +7,7 @@ The current candidate is an experimental source preview; it is not a stable rele
 - [x] Pass Node.js syntax and synthetic entry/controller checks.
 - [x] RC1 baseline CI, including Chromium browser tests using synthetic fixtures ([previous passing CI run](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51799535113)).
 - [x] RC2 neutral layout, opt-in printed content, and position/storage synthetic regression checks.
-- [ ] Verify RC2 updated Chromium browser suite in clean CI.
+- [x] Verify RC2 updated Chromium browser suite in clean CI ([passing CI run](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51802170308)).
 - [ ] Confirm actual eBay Australia selectors and physical-printer output with authorized testing.
 - [ ] Recheck source, documentation and fixtures for private data or secrets.
 - [ ] Document supported browsers, userscript managers and paper sizes based on verified behavior.

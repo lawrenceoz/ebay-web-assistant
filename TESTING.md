@@ -25,9 +25,10 @@ If a compatible Chromium executable is already installed, set `CHROMIUM_PATH` to
 
 - Node.js syntax check passed.
 - **RC2: 17/17 synthetic integration tests passed locally.**
-- RC2's updated 14-test Playwright suite is prepared; its JavaScript passed a syntax check. The local development environment still lacks the Chromium executable, so the RC2 real-browser suite has not run here.
+- RC2's updated 14-test Playwright suite is prepared; its JavaScript passed a syntax check. The local development environment lacks the Chromium executable, but the updated RC2 synthetic browser suite passed in clean GitHub Actions CI.
 - No real eBay order and no printer were accessed; no real buyer information was included.
-- **Previous RC1 only:** [GitHub Actions run 51799535113](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51799535113) succeeded for commit `85cf2ef`, including the syntax check, synthetic tests, and Chromium browser suite. This does not establish RC2 browser results.
+- **RC2:** [GitHub Actions run 51802170308](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51802170308) succeeded for commit `ad9286c`, including the syntax check, synthetic tests and updated Chromium synthetic-page suite.
+- **Previous RC1:** [GitHub Actions run 51799535113](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51799535113) succeeded for commit `85cf2ef`, including the syntax check, synthetic tests, and Chromium browser suite. This does not establish RC2 browser results.
 
 ## Manual acceptance before a stable release
 

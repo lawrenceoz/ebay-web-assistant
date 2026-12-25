@@ -47,7 +47,7 @@ The preview preserves names and street casing; recognized Australian states are 
 ## Supported scope and limitations
 
 - Current selector scope is the legacy eBay Australia shipping-address markup inherited from the original script. Other regions, international address formats, seller hub redesigns and additional account configurations are not supported by this candidate.
-- Actual eBay DOM, browser extension installation and a physical printer have not yet been verified. RC2's dependency-free synthetic suite passes locally; its updated Chromium browser suite is prepared but pending execution. The earlier RC1 baseline passed Chromium tests in [GitHub Actions](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51799535113). See [TESTING.md](./TESTING.md).
+- Actual eBay DOM, browser extension installation and a physical printer have not yet been verified. RC2's dependency-free synthetic suite passed locally, and its updated Chromium browser suite passed in [GitHub Actions](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51802170308). See [TESTING.md](./TESTING.md).
 - The layout uses millimetres and CSS paper sizes, but browsers and drivers may override them or have a non-printable margin. Long names, large fonts and rotated layouts can require manual positioning. Do not send a parcel without checking the destination.
 - A4 remains the default. Small envelopes may need a smaller font or a normal orientation.
 - Delivery notes, handling labels and phone display are optional per parcel, including in the Original layout. They do not establish or modify a carrier shipping service.
@@ -69,7 +69,7 @@ Node.js 20+ is required for development. The two test suites use fabricated orde
 
 ## Release status and license
 
-This is an experimental source preview, not a stable release. RC1 synthetic browser automation passed in CI; RC2's revised browser suite and live eBay integration and physical printing still need verification. See the [release checklist](./RELEASE-CHECKLIST.md).
+This is an experimental source preview, not a stable release. RC2 synthetic browser automation passed in CI; live eBay integration and physical printing still need verification. See the [release checklist](./RELEASE-CHECKLIST.md).
 
 The published source and project documentation are licensed under the [GNU General Public License v3.0 only](./LICENSE) (GPL-3.0-only).
 
