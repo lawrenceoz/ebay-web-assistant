@@ -15,7 +15,7 @@ The current candidate is an experimental source preview; it is not a stable rele
 - [x] RC5 conditional From: label, 10 mm sender insets and signing-hand illustration synthetic regression checks.
 - [x] Verify RC5 updated Chromium browser suite in clean CI ([passing CI run](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51809983606)).
 - [x] RC6 exact declaration line breaks and opt-in validated recipient country synthetic checks.
-- [ ] Verify RC6 updated Chromium browser suite in clean CI.
+- [x] Verify RC6 updated Chromium browser suite in clean CI ([passing CI run](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51822105069)).
 - [ ] Verify actual userscript-manager storage permissions/cache lifecycle.
 - [ ] Confirm carrier requirements before using the optional unsigned declaration; never present it as verified official approval.
 - [ ] Confirm actual eBay Australia selectors and physical-printer output with authorized testing.

@@ -24,7 +24,7 @@ If a compatible Chromium executable is already installed, set `CHROMIUM_PATH` to
 ## Verified in candidate preparation
 
 - Node.js syntax check passed.
-- **RC6: 26/26 synthetic integration tests passed locally.** Updated Chromium synthetic-page suite is pending.
+- **RC6: 26/26 synthetic integration tests passed locally.** **All 22 Chromium synthetic-page tests passed** in [GitHub Actions run 51822105069](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51822105069) for commit `4bb965e`. The initial run verified a safe refusal of an explicit foreign country tail; its expected warning assertion was corrected without changing runtime parsing.
 - **Previous RC5: 25/25 synthetic integration tests passed locally.** Syntax check and **all 21 updated Chromium synthetic-page tests passed** in [GitHub Actions run 51809983606](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51809983606) for commit `c09729f`, including print geometry and hand-vector bounds. The hand silhouette was rendered locally with Inkscape and compared visually to the supplied reference; no physical printing or live integration was performed.
 - **Previous RC4: 25/25 synthetic integration tests passed locally.**
 - **RC4: all 21 Chromium synthetic-page tests passed** in [GitHub Actions run 51808291066](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51808291066) for commit `b442dfe`, including mocked manager storage, exact placement reset, unsigned SVG fit in screen and print media, and browser PDF generation. The initial run found a declaration text overflow, which was corrected while strengthening the bounding-box checks.
