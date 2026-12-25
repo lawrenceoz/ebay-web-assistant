@@ -359,8 +359,124 @@ test('blocked popup reports failure and releases Blob URL', async t => {
         URL.revokeObjectURL = url => { window.revocations++; revoke(url); };
         window.open = () => null;
     });
-    await expectAlertWithoutPopup(page, '#copy', /blocked/);
+    await expectAlertWithoutPopup(page, '#copy', /could not open/);
     assert.equal(await page.evaluate(() => window.revocations), 1);
+});
+
+test('native independent print action is visible, trusted, single-window, keyboard-accessible and SPA-safe', async t => {
+    const { page, context, unexpected } = await fixture(t, { gmCache: {} });
+    const action = page.locator('[data-ebay-web-assistant-print="true"]');
+    await action.waitFor({ state: 'visible' });
+    assert.equal(await action.count(), 1);
+    assert.equal(await action.textContent(), 'Print preview');
+    assert.equal(await page.locator('#copy').textContent(), 'Copy');
+    await page.evaluate(() => {
+        const nativeOpen = window.open.bind(window);
+        window.openCalls = []; window.alternateOpenCalls = 0;
+        window.open = (...args) => { window.openCalls.push(args); return nativeOpen(...args); };
+        window.unsafeWindow = { open() { window.alternateOpenCalls++; throw new Error('must not use page-controlled alternate'); } };
+    });
+    await action.evaluate(node => node.click());
+    assert.deepEqual(await page.evaluate(() => window.openCalls), []);
+    assert.equal(context.pages().length, 1);
+    const [popup] = await Promise.all([page.waitForEvent('popup'), action.click()]);
+    await popup.locator('#page').waitFor();
+    await popup.waitForFunction(() => !document.getElementById('remember-settings').disabled);
+    assert.equal(context.pages().length, 2);
+    assert.deepEqual(await page.evaluate(() => window.openCalls), [['about:blank', '_blank', 'width=850,height=900']]);
+    assert.equal(await page.evaluate(() => window.alternateOpenCalls), 0);
+    assert.equal(await popup.evaluate(() => window.opener), null);
+    assert.ok((await popup.evaluate(() => document.URL)).startsWith('blob:'));
+    assert.match(await popup.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content'), /connect-src 'none'/);
+    assert.equal(await popup.locator('.recipient').textContent(), 'To: Example McName');
+    await popup.locator('#sender-input').fill('Example Return');
+    assert.equal(await page.evaluate(key => window.__gmCache[key].sender, CACHE_KEY), 'Example Return');
+    assert.equal(await popup.evaluate(() => typeof window.GM_setValue), 'undefined');
+    await popup.close();
+
+    // A replaced native eBay control gets one new independent action; the
+    // old action is removed, and a hidden address does not receive one.
+    await page.evaluate(() => {
+        const copy = document.getElementById('copy');
+        copy.nextElementSibling.setAttribute('data-old-action', 'true');
+        copy.replaceWith(copy.cloneNode(true));
+    });
+    await page.locator('[data-old-action]').waitFor({ state: 'detached' });
+    await action.waitFor({ state: 'visible' });
+    assert.equal(await action.count(), 1);
+    // Move the same native Copy button inside an address, as some page
+    // layouts do. The independent action follows it and its dblclick cannot
+    // bubble into the delegated address handler as a second popup.
+    await page.evaluate(() => document.getElementById('primary').append(document.getElementById('copy')));
+    await page.locator('#primary > #copy + [data-ebay-web-assistant-print]').waitFor({ state: 'visible' });
+    const [doublePopup] = await Promise.all([page.waitForEvent('popup'), action.dblclick()]);
+    await doublePopup.locator('#page').waitFor();
+    assert.equal(context.pages().length, 2);
+    assert.equal(await page.evaluate(() => window.openCalls.length), 2);
+    await doublePopup.close();
+    await page.locator('#primary').evaluate(node => { node.hidden = true; });
+    await action.waitFor({ state: 'detached' });
+    const hidden = await fixture(t);
+    await hidden.page.locator('#primary').evaluate(node => { node.hidden = true; });
+    await hidden.page.locator('[data-ebay-web-assistant-print]').waitFor({ state: 'detached' });
+    await expectAlertWithoutPopup(hidden.page, '#copy', /not fully visible/);
+
+    await page.locator('#primary').evaluate(node => { node.hidden = false; });
+    await action.waitFor({ state: 'visible' });
+    assert.equal(await action.count(), 1);
+    const [keyboardPopup] = await Promise.all([page.waitForEvent('popup'), action.press('Enter')]);
+    await keyboardPopup.locator('#page').waitFor();
+    await keyboardPopup.waitForFunction(() => !document.getElementById('remember-settings').disabled);
+    assert.equal(await keyboardPopup.locator('#rotation').inputValue(), '0');
+    assert.equal(await keyboardPopup.locator('#sender-input').inputValue(), 'Example Return');
+    await keyboardPopup.close();
+    const rotated = await openPopup(page, '#primary span:first-child');
+    assert.equal(context.pages().length, 2);
+    assert.equal(await rotated.locator('#rotation').inputValue(), '90');
+    assert.equal(await rotated.locator('#sender-input').inputValue(), 'Example Return');
+    assert.equal(await page.evaluate(() => window.openCalls.length), 4);
+    assert.deepEqual(unexpected, []);
+});
+
+test('a denied or throwing ordinary opener is never retried through a page-controlled alternate', async t => {
+    for (const throws of [false, true]) {
+        const { page, context } = await fixture(t);
+        await page.evaluate(shouldThrow => {
+            window.openCalls = 0; window.alternateCalls = 0; window.revocations = 0;
+            const revoke = URL.revokeObjectURL.bind(URL);
+            URL.revokeObjectURL = url => { window.revocations++; revoke(url); };
+            window.open = () => {
+                window.openCalls++;
+                if (shouldThrow) throw new Error('synthetic refused opener');
+                return null;
+            };
+            window.unsafeWindow = { open() { window.alternateCalls++; return null; } };
+        }, throws);
+        await expectAlertWithoutPopup(page, '#copy', /could not open/);
+        assert.equal(context.pages().length, 1);
+        assert.deepEqual(await page.evaluate(() => [window.openCalls, window.alternateCalls, window.revocations]), [1, 0, 1]);
+    }
+});
+
+test('a page-supplied fake blank handle cannot navigate or access manager storage', async t => {
+    const { page, context } = await fixture(t, { gmCache: {} });
+    await page.evaluate(() => {
+        window.fakeNavigations = 0; window.fakeCloses = 0; window.revocations = 0;
+        const revoke = URL.revokeObjectURL.bind(URL);
+        URL.revokeObjectURL = url => { window.revocations++; revoke(url); };
+        window.open = () => {
+            const fake = {
+                closed: false, opener: window,
+                location: { href: 'about:blank', replace() { window.fakeNavigations++; } },
+                document: { URL: 'about:blank' }, close() { window.fakeCloses++; }
+            };
+            fake.document.defaultView = fake;
+            return fake;
+        };
+    });
+    await expectAlertWithoutPopup(page, '#copy', /could not be prepared safely/);
+    assert.equal(context.pages().length, 1);
+    assert.deepEqual(await page.evaluate(() => [window.fakeNavigations, window.fakeCloses, window.revocations, window.__gmCalls.length]), [0,0,1,0]);
 });
 
 test('fixed templates reject hostile values; only phone visibility preference is remembered', async t => {
@@ -735,11 +851,12 @@ test('optional code-only unsigned aviation SVG prints with signature line, no re
             return { x: b.x * m.a + m.e, y: b.y * m.d + m.f, width: b.width * m.a, height: b.height * m.d };
         });
         assert.ok(geometry.width >= 43 && geometry.height >= 30, 'recognizable hand/pen silhouette: ' + JSON.stringify(geometry));
-        assert.ok(geometry.x >= 344 && geometry.x + geometry.width <= 391 &&
+        assert.ok(geometry.x >= 276.5 && geometry.x <= 278.5 && geometry.x + geometry.width <= 324 &&
             geometry.y >= 28.5 && geometry.y <= 29.8 && geometry.y + geometry.height <= 62,
             'Signing hand should fit the available right-hand signature space: ' + JSON.stringify(geometry));
         const lineEnd = Number(await popup.locator('#aviation-declaration line').getAttribute('x2'));
-        assert.ok(lineEnd <= geometry.x, 'dashed signature line must not overlap the hand');
+        assert.equal(lineEnd, 276.5); // nine 7.5-unit dash periods shorter than RC7
+        assert.ok(geometry.x - lineEnd >= 0 && geometry.x - lineEnd <= 2, 'pen tip should remain next to the shortened dashed line');
         assert.equal(await popup.locator('#signing-hand-icon path').count(), 1);
     }
     async function assertDeclarationTextFits() {
