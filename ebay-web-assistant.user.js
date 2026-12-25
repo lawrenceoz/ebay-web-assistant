@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         eBay Web Assistant
 // @namespace    urn:ebay-web-assistant:lawrenceoz
-// @version      1.4.0-rc.1
+// @version      1.4.0-rc.2
 // @description  Local shipping-address print previews for eBay Australia.
 // @author       LawrenceOZ
 // @license      GPL-3.0-only
@@ -140,7 +140,8 @@ input[type=file] { max-width: 250px; }
 #addresses .street-line, #addresses .phone-number { padding-left: 1em; }
 #addresses .locality { padding-left: 1em; }
 #addresses .hideable { font-size: 12pt; }
-#no-bend { margin-left: -2cm; font-size: 30pt; color: #717171; margin-bottom: 1.5em; }
+#handling-label { font-size: 22pt; color: #333; margin: 0 0 0.6em; font-weight: bold; }
+#delivery-note { font-size: 12pt; margin-bottom: 0.35em; }
 #dragHandle { position: absolute; top: -29px; left: 0; padding: 4px 12px; background: #444;
     color: white; border: 0; border-radius: 4px; font: 12px Arial, sans-serif; cursor: grab; touch-action: none; user-select: none; }
 #dragHandle:active { cursor: grabbing; }
@@ -176,28 +177,59 @@ input[type=file] { max-width: 250px; }
             <label class="control" for="font-size">Font (pt)
                 <input id="font-size" type="number" min="8" max="30" step="1" value="16">
             </label>
+            <label class="control" for="layout">Starting layout
+                <select id="layout">
+                    <option value="general">General · centered</option>
+                    <option value="original">Original · legacy offsets</option>
+                </select>
+            </label>
             <label class="control" for="rotation">Orientation
                 <select id="rotation"><option value="0">Normal</option><option value="90">Rotated 90°</option></select>
+            </label>
+            <label class="control" for="position-x">X · from left (mm)
+                <input id="position-x" type="number" min="-420" max="420" step="0.1" value="0">
+            </label>
+            <label class="control" for="position-y">Y · from top (mm)
+                <input id="position-y" type="number" min="-420" max="420" step="0.1" value="0">
+            </label>
+            <label class="control" for="show-phone">Phone on this print
+                <input id="show-phone" type="checkbox" ${data.phone ? '' : 'disabled'}>
+            </label>
+            <label class="control" for="delivery-template">Delivery note (optional)
+                <select id="delivery-template">
+                    <option value="none">None</option>
+                    <option value="safe-place">Leave in mailbox or safe place if unattended</option>
+                    <option value="ring-bell">Please ring the bell</option>
+                    <option value="do-not-leave">Please do not leave unattended</option>
+                </select>
+            </label>
+            <label class="control" for="handling-template">Handling label (optional)
+                <select id="handling-template">
+                    <option value="none">None</option>
+                    <option value="no-bend">Please do not bend</option>
+                    <option value="care">Handle with care</option>
+                    <option value="fragile">Fragile</option>
+                </select>
             </label>
             <label class="control" for="local-file">Optional local image
                 <input id="local-file" type="file" accept="image/png,image/jpeg,image/webp">
             </label>
             <button id="remove-image" class="action" type="button" hidden>Remove image</button>
-            <button id="save-settings" class="action" type="button">Save paper &amp; font</button>
+            <button id="save-settings" class="action" type="button">Save layout</button>
             <button id="reset-position" class="action" type="button">Reset position</button>
             <button id="print" class="action" type="button">Print</button>
         </div>
-        <p class="help">Drag the handle to position the address. Double-click the address block to center/reset; Esc restores its starting position. Right-click the optional phone, note or image to hide it. Printer margins vary; confirm the preview before printing.</p>
+        <p class="help">X and Y are the visible address block’s left/top offsets on the paper, including rotation. Drag to adjust; double-click the address block to center/reset; Esc restores the starting position. Phone, note, label and image are off until selected for this print. Right-click any optional printed item to hide it. Save layout saves only generic paper, font and placement settings. Printer margins vary; confirm the preview before printing.</p>
         <p id="status" role="status" aria-live="polite"></p>
     </section>
     <main id="preview">
         <div id="page" data-initial-rotation="${rotated ? 90 : 0}">
             <div id="addresses">
                 <button id="dragHandle" type="button" tabindex="-1">Drag</button>
-                <div id="no-bend" ${rotated ? '' : 'hidden'}>--PLEASE DO NOT BEND--</div>
-                <div class="hideable">*Leave in mailbox or safe place if unattended*</div>
+                <div id="handling-label" class="hideable" hidden></div>
+                <div id="delivery-note" class="hideable" hidden></div>
                 <div class="recipient">To: ${escapeHTML(data.recipient)}</div>
-                <div class="phone-number" ${data.phone ? '' : 'hidden'}>${escapeHTML(data.phone)}</div>
+                <div id="phone-number" class="phone-number" hidden>${escapeHTML(data.phone)}</div>
                 ${streetLines}
                 <div class="locality">${escapeHTML(data.suburb)}, ${escapeHTML(data.state)} ${escapeHTML(data.postcode)}</div>
                 <img id="local-image" class="forsign" alt="Local print image" hidden>
@@ -218,21 +250,71 @@ input[type=file] { max-width: 250px; }
         const storageKey = 'ebay-web-assistant:print-settings:v1';
         const sizes = { A4: [210, 297], DL: [220, 110], C6: [162, 114], C5: [229, 162], US10: [241.3, 104.8] };
         const allowedImages = new Set(['image/png', 'image/jpeg', 'image/webp']);
+        // Fixed, plain-text options. Never accept arbitrary HTML or save
+        // wording/optional content between orders.
+        const deliveryTemplates = {
+            none: '', 'safe-place': 'Leave in mailbox or safe place if unattended',
+            'ring-bell': 'Please ring the bell', 'do-not-leave': 'Please do not leave unattended'
+        };
+        const handlingTemplates = {
+            none: '', 'no-bend': 'PLEASE DO NOT BEND', care: 'HANDLE WITH CARE', fragile: 'FRAGILE'
+        };
         const status = $('status');
-        let width = 210, height = 297, rotation = 0, startLeft = 26, startTop = 120;
-        let centered = false, dragging = false, imageUrl = null;
+        let width = 210, height = 297, rotation = 0, startX = 0, startY = 0;
+        let centered = false, dragging = false, imageUrl = null, savedCalibration = null;
+        const round = n => Math.round(n * 10) / 10;
+        const valid = (n, min, max) => Number.isFinite(n) && n >= min && n <= max;
+        const validPreset = value => value === 'general' || value === 'original';
+        const validPaper = value => typeof value === 'string' && (Object.hasOwn(sizes, value) || value === 'custom');
+        const validCoordinate = value => valid(value, -420, 420);
 
         function message(text, warning = false) {
             status.textContent = text;
             status.dataset.warning = String(warning);
         }
-        function mmToPx() { return page.offsetWidth / width; }
+        function mmToPx() { return page.getBoundingClientRect().width / width; }
         function pxToMm(px) { return px / mmToPx(); }
         function currentLeft() { return parseFloat(getComputedStyle(block).left); }
         function currentTop() { return parseFloat(getComputedStyle(block).top); }
+        function visiblePosition() {
+            const p = page.getBoundingClientRect(), b = block.getBoundingClientRect();
+            return { x: pxToMm(b.left - p.left), y: pxToMm(b.top - p.top) };
+        }
+        function syncPosition() {
+            const { x, y } = visiblePosition();
+            if (Number.isFinite(x) && Number.isFinite(y)) {
+                $('position-x').value = String(round(x));
+                $('position-y').value = String(round(y));
+            }
+        }
+        // Internal CSS origin is unrotated; X/Y displayed to the seller refer
+        // to the visible transformed bounding box, independent of orientation.
         function setPosition(left, top) {
             block.style.left = left + 'mm';
             block.style.top = top + 'mm';
+            syncPosition();
+        }
+        function moveToVisible(x, y) {
+            const current = visiblePosition();
+            setPosition(pxToMm(currentLeft()) + x - current.x, pxToMm(currentTop()) + y - current.y);
+        }
+        function typedPosition() {
+            const xText = String($('position-x').value).trim(), yText = String($('position-y').value).trim();
+            const x = Number(xText), y = Number(yText);
+            if (!xText || !yText || !validCoordinate(x) || !validCoordinate(y)) {
+                message('Enter X and Y between -420 and 420 mm.', true);
+                return null;
+            }
+            return { x: round(x), y: round(y) };
+        }
+        function applyTypedPosition() {
+            const position = typedPosition();
+            if (!position) return false;
+            moveToVisible(position.x, position.y);
+            centered = false;
+            message('');
+            checkBounds();
+            return true;
         }
         function isOffPage() {
             const p = page.getBoundingClientRect(), b = block.getBoundingClientRect();
@@ -244,7 +326,7 @@ input[type=file] { max-width: 250px; }
             else if (status.dataset.warning === 'true') message('');
         }
         function restore() {
-            setPosition(startLeft, startTop);
+            moveToVisible(startX, startY);
             centered = false;
             checkBounds();
         }
@@ -258,18 +340,32 @@ input[type=file] { max-width: 250px; }
             centered = true;
             checkBounds();
         }
-        function valid(n, min, max) {
-            return Number.isFinite(n) && n >= min && n <= max;
+        function setStartingPosition(paper, preset) {
+            if (savedCalibration && savedCalibration.paper === paper && savedCalibration.preset === preset &&
+                savedCalibration.width === width && savedCalibration.height === height && savedCalibration.rotation === rotation) {
+                moveToVisible(savedCalibration.x, savedCalibration.y);
+            } else if (preset === 'original') {
+                // Exact old A4 CSS origin, proportionally adapted for other paper.
+                setPosition(round(26 * width / 210), round((rotation ? 70 : 120) * height / 297));
+            } else {
+                // Neutral preview starts centered on the visible address box.
+                // Clamp to a small margin when content is too large to fit; the
+                // bounds warning stays visible, never silently auto-shrink.
+                const p = page.getBoundingClientRect(), b = block.getBoundingClientRect();
+                moveToVisible(Math.max(5, pxToMm(p.width - b.width) / 2), Math.max(5, pxToMm(p.height - b.height) / 2));
+            }
+            ({ x: startX, y: startY } = visiblePosition());
+            centered = false;
         }
-        function round(n) { return Math.round(n * 10) / 10; }
 
         function applyPaper({ reset = true } = {}) {
+            const previous = reset ? null : visiblePosition();
             const paper = $('paper').value;
             const custom = paper === 'custom';
             $('width-control').hidden = $('height-control').hidden = !custom;
             let dims = custom ? [Number($('paper-width').value), Number($('paper-height').value)] : sizes[paper];
             const font = Number($('font-size').value);
-            if (!dims || !dims.every(n => valid(n, 75, 420)) || !valid(font, 8, 30)) {
+            if (!validPaper(paper) || !dims || !dims.every(n => valid(n, 75, 420)) || !valid(font, 8, 30)) {
                 message('Enter a paper width/height of 75–420 mm and a font size of 8–30 pt.', true);
                 return false;
             }
@@ -281,11 +377,9 @@ input[type=file] { max-width: 250px; }
             block.style.fontSize = font + 'pt';
             block.style.transform = rotation ? 'rotate(90deg)' : 'none';
             block.style.maxWidth = Math.min(rotation ? height - 12 : width - 12, 175) + 'mm';
-            $('no-bend').hidden = rotation === 0;
-            // Original A4 defaults: 26mm left; 120mm normal, 70mm rotated.
-            startLeft = round(26 * width / 210);
-            startTop = round((rotation ? 70 : 120) * height / 297);
-            if (reset) restore();
+            if (reset) setStartingPosition(paper, validPreset($('layout').value) ? $('layout').value : 'general');
+            else if (previous && Number.isFinite(previous.x) && Number.isFinite(previous.y)) moveToVisible(previous.x, previous.y);
+            else syncPosition();
             message('');
             checkBounds();
             return true;
@@ -293,35 +387,85 @@ input[type=file] { max-width: 250px; }
 
         function loadSettings() {
             try {
-                const saved = JSON.parse(localStorage.getItem(storageKey) || '{}') || {};
-                if (Object.hasOwn(sizes, saved.paper) || saved.paper === 'custom') $('paper').value = saved.paper;
+                const saved = JSON.parse(localStorage.getItem(storageKey) || '{}');
+                if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return;
+                // Migrate old paper/font safely; never infer note or phone
+                // consent even if unknown fields are present in stored JSON.
+                if (validPaper(saved.paper)) $('paper').value = saved.paper;
                 if (valid(saved.width, 75, 420)) $('paper-width').value = saved.width;
                 if (valid(saved.height, 75, 420)) $('paper-height').value = saved.height;
                 if (valid(saved.font, 8, 30)) $('font-size').value = saved.font;
+                if (validPreset(saved.preset)) $('layout').value = saved.preset;
+                if (validPaper(saved.paper) && validPreset(saved.preset) &&
+                    valid(saved.width, 75, 420) && valid(saved.height, 75, 420) &&
+                    saved.placement && [0, 90].includes(saved.placement.rotation) &&
+                    validCoordinate(saved.placement.x) && validCoordinate(saved.placement.y)) {
+                    savedCalibration = {
+                        paper: saved.paper, preset: saved.preset, width: round(saved.width), height: round(saved.height),
+                        rotation: saved.placement.rotation, x: round(saved.placement.x), y: round(saved.placement.y)
+                    };
+                }
             } catch (_) { /* Preview must still work if storage is unavailable. */ }
         }
         function saveSettings() {
-            if (!applyPaper({ reset: false })) return;
+            const position = typedPosition();
+            if (!position || !applyPaper({ reset: false })) return;
+            moveToVisible(position.x, position.y);
+            const preset = validPreset($('layout').value) ? $('layout').value : 'general';
+            const paper = $('paper').value;
             try {
-                // Persist generic layout only: no order fields or image bytes.
+                // Whitelist generic numbers and layout enums ONLY. The per-print
+                // phone, note/label selections and image are never persisted.
                 localStorage.setItem(storageKey, JSON.stringify({
-                    paper: $('paper').value, width, height, font: Number($('font-size').value)
+                    paper, width, height, font: Number($('font-size').value), preset,
+                    placement: { x: position.x, y: position.y, rotation }
                 }));
-                if (!isOffPage()) message('Paper and font saved on this browser.');
+                savedCalibration = { paper, preset, width, height, rotation, ...position };
+                ({ x: startX, y: startY } = visiblePosition());
+                centered = false;
+                if (!isOffPage()) message('Paper, font and placement saved for this orientation on this browser.');
+                else checkBounds();
             } catch (_) {
                 message('Settings could not be saved in this browser; printing still works.', true);
             }
         }
 
+        function preservePlacement(mutate) {
+            const previous = visiblePosition();
+            mutate();
+            if (Number.isFinite(previous.x) && Number.isFinite(previous.y)) moveToVisible(previous.x, previous.y);
+            else syncPosition();
+            checkBounds();
+        }
+        function applyTemplate(selectId, targetId, templates) {
+            const select = $(selectId), target = $(targetId);
+            if (!Object.hasOwn(templates, select.value)) select.value = 'none';
+            const wording = templates[select.value];
+            preservePlacement(() => {
+                target.textContent = wording;
+                target.hidden = !wording;
+            });
+        }
+        function applyPhone() {
+            preservePlacement(() => {
+                $('phone-number').hidden = $('show-phone').disabled || !$('show-phone').checked;
+            });
+        }
+
+        $('delivery-template').addEventListener('change', () => applyTemplate('delivery-template', 'delivery-note', deliveryTemplates));
+        $('handling-template').addEventListener('change', () => applyTemplate('handling-template', 'handling-label', handlingTemplates));
+        $('show-phone').addEventListener('change', applyPhone);
+
         function removeImage() {
             const img = $('local-image');
-            img.hidden = true;
-            img.removeAttribute('src');
+            preservePlacement(() => {
+                img.hidden = true;
+                img.removeAttribute('src');
+            });
             if (imageUrl) URL.revokeObjectURL(imageUrl);
             imageUrl = null;
             $('local-file').value = '';
             $('remove-image').hidden = true;
-            checkBounds();
         }
         $('local-file').addEventListener('change', () => {
             const file = $('local-file').files[0];
@@ -332,19 +476,22 @@ input[type=file] { max-width: 250px; }
                 return;
             }
             // Read only the selected local file; it is never uploaded or saved.
+            const img = $('local-image');
+            // Hide the old image before changing its intrinsic dimensions.
+            // In rotated mode that dimension change would otherwise move
+            // the visible address box before the new image's load event.
+            preservePlacement(() => { img.hidden = true; img.removeAttribute('src'); });
             const previous = imageUrl;
             if (previous) URL.revokeObjectURL(previous);
             const chosen = URL.createObjectURL(file);
             imageUrl = chosen;
-            const img = $('local-image');
             img.onload = () => {
                 if (imageUrl !== chosen) return;
                 if (!img.naturalWidth || !img.naturalHeight || img.naturalWidth > 4096 || img.naturalHeight > 4096) {
                     removeImage(); message('Image dimensions must be at most 4096 × 4096 pixels.', true); return;
                 }
-                img.hidden = false;
+                preservePlacement(() => { img.hidden = false; });
                 $('remove-image').hidden = false;
-                checkBounds();
             };
             img.onerror = () => { if (imageUrl === chosen) { removeImage(); message('The selected image could not be opened.', true); } };
             img.src = chosen;
@@ -391,16 +538,28 @@ input[type=file] { max-width: 250px; }
             if (!optional) return;
             event.preventDefault();
             if (optional.id === 'local-image') removeImage();
-            else optional.hidden = true;
+            else if (optional.id === 'delivery-note') {
+                $('delivery-template').value = 'none';
+                applyTemplate('delivery-template', 'delivery-note', deliveryTemplates);
+            } else if (optional.id === 'handling-label') {
+                $('handling-template').value = 'none';
+                applyTemplate('handling-template', 'handling-label', handlingTemplates);
+            } else if (optional.id === 'phone-number') {
+                $('show-phone').checked = false;
+                applyPhone();
+            } else optional.hidden = true;
             checkBounds();
         });
         document.addEventListener('keydown', event => { if (event.key === 'Escape') restore(); });
-        ['paper', 'paper-width', 'paper-height', 'rotation'].forEach(id => $(id).addEventListener('change', () => applyPaper()));
+        ['paper', 'paper-width', 'paper-height', 'rotation', 'layout'].forEach(id => $(id).addEventListener('change', () => applyPaper()));
+        ['position-x', 'position-y'].forEach(id => $(id).addEventListener('change', applyTypedPosition));
         $('font-size').addEventListener('change', () => applyPaper({ reset: false }));
         $('save-settings').addEventListener('click', saveSettings);
         $('reset-position').addEventListener('click', restore);
         $('print').addEventListener('click', () => {
-            if (!applyPaper({ reset: false })) return;
+            const position = typedPosition();
+            if (!position || !applyPaper({ reset: false })) return;
+            moveToVisible(position.x, position.y);
             if (isOffPage() && !window.confirm('Some content lies outside the selected paper. Print anyway?')) return;
             window.print();
         });
@@ -408,6 +567,12 @@ input[type=file] { max-width: 250px; }
         document.addEventListener('DOMContentLoaded', checkBounds, { once: true });
         $('rotation').value = page.dataset.initialRotation;
         loadSettings();
+        // All optional printed content starts off, even when migrating settings.
+        $('show-phone').checked = false;
+        $('delivery-template').value = $('handling-template').value = 'none';
+        applyTemplate('delivery-template', 'delivery-note', deliveryTemplates);
+        applyTemplate('handling-template', 'handling-label', handlingTemplates);
+        applyPhone();
         applyPaper();
     }
 

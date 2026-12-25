@@ -84,13 +84,21 @@ function syntheticEntry({ fields = defaultFields, second = null, phone = '0000 0
 
 function popupHarness(html, { saved } = {}) {
     const ids = ['page', 'addresses', 'dragHandle', 'status', 'paper', 'paper-width', 'paper-height', 'font-size',
-        'rotation', 'width-control', 'height-control', 'paper-rule', 'no-bend', 'local-image', 'local-file',
+        'rotation', 'layout', 'position-x', 'position-y', 'show-phone', 'phone-number', 'delivery-template', 'delivery-note', 'handling-template', 'handling-label',
+        'width-control', 'height-control', 'paper-rule', 'local-image', 'local-file',
         'remove-image', 'save-settings', 'reset-position', 'print'];
     const e = Object.fromEntries(ids.map(id => [id, new Element({ id })]));
     Object.assign(e['paper'], { value: 'A4' });
     Object.assign(e['paper-width'], { value: '210' });
     Object.assign(e['paper-height'], { value: '297' });
     Object.assign(e['font-size'], { value: '16' });
+    Object.assign(e.layout, { value: 'general' });
+    Object.assign(e['show-phone'], { checked: false, disabled: /id="show-phone"[^>]*disabled/.test(html) });
+    e['phone-number'].hidden = true;
+    e.page.style.width = '210mm';
+    e.page.style.height = '297mm';
+    e.addresses.style.left = '26mm';
+    e.addresses.style.top = '120mm';
     e.page.dataset.initialRotation = html.match(/data-initial-rotation="(\d+)"/)[1];
     e['local-image'].hidden = true;
     const scale = 3.78;
@@ -99,8 +107,16 @@ function popupHarness(html, { saved } = {}) {
     e.page.getBoundingClientRect = () => ({ top: 0, left: 0, width: mm(e.page.style.width) * scale, height: mm(e.page.style.height) * scale,
         right: mm(e.page.style.width) * scale, bottom: mm(e.page.style.height) * scale });
     e.addresses.getBoundingClientRect = () => {
-        const left = mm(e.addresses.style.left) * scale, top = mm(e.addresses.style.top) * scale;
-        const width = 205, height = 100;
+        let left = mm(e.addresses.style.left) * scale, top = mm(e.addresses.style.top) * scale;
+        // Approximate the dynamic rotated bounding box, including optional
+        // content/font-size changes, rather than treating it as unrotated.
+        const fontScale = Number.parseFloat(e.addresses.style.fontSize || '16') / 16;
+        const imageHeight = e['local-image'].hidden ? 0 : (e['local-image'].naturalHeight || 0);
+        let width = 205 * fontScale, height = (100 + ['phone-number', 'delivery-note', 'handling-label'].filter(id => !e[id].hidden).length * 20) * fontScale + imageHeight;
+        if (e.addresses.style.transform === 'rotate(90deg)') {
+            left += (width - height) / 2; top += (height - width) / 2;
+            [width, height] = [height, width];
+        }
         return { left, top, width, height, right: left + width, bottom: top + height };
     };
     const window = new EventTarget(), document = new EventTarget();
@@ -108,7 +124,7 @@ function popupHarness(html, { saved } = {}) {
     const calls = { print: 0, confirm: 0, created: [], revoked: [] };
     window.print = () => calls.print++;
     window.confirm = () => { calls.confirm++; return true; };
-    let stored = saved ? JSON.stringify(saved) : null;
+    let stored = typeof saved === 'string' ? saved : saved ? JSON.stringify(saved) : null;
     const localStorage = {
         getItem() { return stored; },
         setItem(key, value) { assert.equal(key, 'ebay-web-assistant:print-settings:v1'); stored = value; }
@@ -126,7 +142,18 @@ function popupHarness(html, { saved } = {}) {
     return { e, window, document, calls, stored: () => JSON.parse(stored || '{}') };
 }
 
-test('exact shipped entry opens original normal mode; no change to single clicks or unrelated events', async () => {
+function near(value, expected, tolerance = 0.15) {
+    assert.ok(Math.abs(Number.parseFloat(value) - expected) <= tolerance, String(value) + ' is not close to ' + expected);
+}
+function original(e) { e.layout.value = 'original'; e.layout.fire('change'); }
+function setXY(e, x, y) {
+    e['position-x'].value = String(x); e['position-y'].value = String(y); e['position-y'].fire('change');
+}
+function assertXY(e, x, y) {
+    near(e['position-x'].value, x); near(e['position-y'].value, y);
+}
+
+test('exact shipped entry opens neutral normal mode; legacy offsets selectable; native clicks unchanged', async () => {
     const entry = syntheticEntry();
     entry.click(entry.copy, 'click');
     assert.equal(entry.calls.opened.length, 0);
@@ -139,23 +166,33 @@ test('exact shipped entry opens original normal mode; no change to single clicks
     assert.match(html, /data-initial-rotation="0"/);
     assert.match(html, /To: Example McName/); assert.match(html, /PO BOX 000/); assert.match(html, /Darwin, NT 0800/);
     const { e } = popupHarness(html);
-    assert.equal(e.addresses.style.left, '26mm'); assert.equal(e.addresses.style.top, '120mm');
-    assert.equal(e.addresses.style.transform, 'none'); assert.equal(e['no-bend'].hidden, true);
+    assert.equal(e.layout.value, 'general');
+    assert.equal(e.addresses.style.transform, 'none');
+    assert.equal(e['delivery-note'].hidden, true); assert.equal(e['handling-label'].hidden, true); assert.equal(e['phone-number'].hidden, true);
+    assertXY(e, (210 - 205 / 3.78) / 2, (297 - 100 / 3.78) / 2);
+    original(e);
+    near(e.addresses.style.left, 26); near(e.addresses.style.top, 120);
+    assertXY(e, 26, 120);
 });
 
 test('original rotated address mode toggles vertical centering and restores on Escape', async () => {
     const entry = syntheticEntry();
     entry.click(entry.first);
     const { e, document } = popupHarness(await entry.html());
-    assert.equal(e.addresses.style.left, '26mm'); assert.equal(e.addresses.style.top, '70mm');
-    assert.equal(e.addresses.style.transform, 'rotate(90deg)'); assert.equal(e['no-bend'].hidden, false);
+    assert.equal(e.layout.value, 'general');
+    assert.equal(e.addresses.style.transform, 'rotate(90deg)');
+    assert.equal(e['delivery-note'].hidden, true); assert.equal(e['handling-label'].hidden, true);
+    assertXY(e, (210 - 100 / 3.78) / 2, (297 - 205 / 3.78) / 2);
+    original(e);
+    near(e.addresses.style.left, 26); near(e.addresses.style.top, 70);
+    assertXY(e, 26 + 52.5 / 3.78, 70 - 52.5 / 3.78);
     e.addresses.fire('dblclick', event(new Element()));
     assert.notEqual(e.addresses.style.top, '70mm');
     e.addresses.fire('dblclick', event(new Element()));
-    assert.equal(e.addresses.style.top, '70mm');
+    near(e.addresses.style.top, 70);
     e.addresses.fire('dblclick', event(new Element()));
     document.fire('keydown', { key: 'Escape' });
-    assert.equal(e.addresses.style.top, '70mm');
+    near(e.addresses.style.top, 70);
 });
 
 test('layout anchored to Australian state/postcode: optional company, unit and explicit duplicate locality', async () => {
@@ -244,10 +281,13 @@ test('paper presets, custom range validation, save and reload generic settings',
     }
     e.paper.value = 'custom'; e.paper.fire('change');
     e['paper-width'].value = '240'; e['paper-height'].value = '110'; e['font-size'].value = '12';
+    e['paper-height'].fire('change');
+    setXY(e, 30, 25);
     e['save-settings'].fire('click');
-    assert.deepEqual(stored(), { paper: 'custom', width: 240, height: 110, font: 12 });
+    assert.deepEqual(stored(), { paper: 'custom', width: 240, height: 110, font: 12, preset: 'general', placement: { x: 30, y: 25, rotation: 0 } });
     const next = popupHarness(html, { saved: stored() });
     assert.equal(next.e.page.style.width, '240mm'); assert.equal(next.e['font-size'].value, 12);
+    assertXY(next.e, 30, 25);
     e['paper-width'].value = '50'; e.print.fire('click');
     assert.equal(calls.print, 0); assert.match(e.status.textContent, /75–420 mm/);
     e['paper-width'].value = '240'; e.print.fire('click'); assert.equal(calls.print, 1);
@@ -255,27 +295,29 @@ test('paper presets, custom range validation, save and reload generic settings',
 test('normal centering, right-click hide optional, drag arithmetic, pointer mismatch, and blur cleanup', async () => {
     const entry = syntheticEntry(); entry.click();
     const { e, document, window } = popupHarness(await entry.html());
+    original(e);
     e.addresses.fire('dblclick', event(new Element())); assert.notEqual(e.addresses.style.left, '26mm');
-    e.addresses.fire('dblclick', event(new Element())); assert.equal(e.addresses.style.left, '26mm');
+    e.addresses.fire('dblclick', event(new Element())); near(e.addresses.style.left, 26);
     const note = new Element(); note.matches['.phone-number, .hideable, .forsign'] = note;
     const rightClick = event(note); e.addresses.fire('contextmenu', rightClick);
     assert.equal(note.hidden, true); assert.equal(rightClick.prevented, true);
     e.dragHandle.fire('pointerdown', event(e.dragHandle, { button: 0, pointerId: 4, clientX: 100, clientY: 120 }));
     window.fire('pointermove', { pointerId: 99, clientX: 150, clientY: 150 });
-    assert.equal(e.addresses.style.left, '26mm');
+    near(e.addresses.style.left, 26);
     window.fire('pointermove', { pointerId: 4, clientX: 140, clientY: 100 });
     assert.ok(Number.parseFloat(e.addresses.style.left) > 36); assert.ok(Number.parseFloat(e.addresses.style.top) < 116);
     window.fire('blur', {}); assert.equal(e.dragHandle.hasPointerCapture(4), false);
     document.fire('keydown', { key: 'Escape' });
-    assert.equal(e.addresses.style.left, '26mm'); assert.equal(e.addresses.style.top, '120mm');
+    near(e.addresses.style.left, 26); near(e.addresses.style.top, 120);
     e.dragHandle.fire('pointerdown', event(e.dragHandle, { button: 0, pointerId: 5, clientX: 100, clientY: 120 }));
     window.fire('pointermove', { pointerId: 5, clientX: 140, clientY: 100 });
     assert.ok(Number.parseFloat(e.addresses.style.left) > 36);
 });
-test('local image requires opt-in and valid MIME/size; no address or image persists', async () => {
-    const entry = syntheticEntry(); entry.click();
+test('local image requires opt-in and valid MIME/size, replacement preserves rotated X/Y, nothing persists', async () => {
+    const entry = syntheticEntry(); entry.click(entry.first);
     const { e, calls, stored } = popupHarness(await entry.html());
     assert.equal(e['local-image'].hidden, true); assert.equal(calls.created.length, 0);
+    setXY(e, 30, 35);
     e['local-file'].files = [{ type: 'image/svg+xml', size: 100 }];
     e['local-file'].fire('change'); assert.match(e.status.textContent, /Choose a PNG/);
     assert.equal(calls.created.length, 0);
@@ -283,7 +325,76 @@ test('local image requires opt-in and valid MIME/size; no address or image persi
     e['local-file'].fire('change'); assert.equal(calls.created.length, 1); assert.equal(e['local-image'].src, 'blob:local-file');
     e['local-image'].naturalWidth = 100; e['local-image'].naturalHeight = 50; e['local-image'].onload();
     assert.equal(e['local-image'].hidden, false); assert.equal(e['remove-image'].hidden, false);
-    e['save-settings'].fire('click'); assert.deepEqual(Object.keys(stored()).sort(), ['font', 'height', 'paper', 'width']);
+    assertXY(e, 30, 35);
+    e['local-file'].files = [{ type: 'image/webp', size: 200 }];
+    e['local-file'].fire('change');
+    assert.equal(e['local-image'].hidden, true); assertXY(e, 30, 35);
+    e['local-image'].naturalWidth = 40; e['local-image'].naturalHeight = 120;
+    e['local-image'].onload(); assertXY(e, 30, 35);
+    e['save-settings'].fire('click'); assert.deepEqual(Object.keys(stored()).sort(), ['font', 'height', 'paper', 'placement', 'preset', 'width']);
+    assert.deepEqual(Object.keys(stored().placement).sort(), ['rotation', 'x', 'y']);
     e['remove-image'].fire('click'); assert.equal(e['local-image'].src, undefined);
-    assert.deepEqual(calls.revoked, ['blob:local-file']);
+    assertXY(e, 30, 35);
+    assert.deepEqual(calls.revoked, ['blob:local-file', 'blob:local-file']);
+});
+
+test('optional phone and predefined wording are explicit per-preview opt-ins, no cross-order persistence', async () => {
+    const entry = syntheticEntry(); entry.click(entry.first); const html = await entry.html();
+    const { e, stored } = popupHarness(html, { saved: { paper: 'DL', font: 12, note: 'not a supported setting', phone: true, showPhone: true, handling: 'no-bend' } });
+    assert.equal(e['delivery-note'].hidden, true); assert.equal(e['handling-label'].hidden, true); assert.equal(e['phone-number'].hidden, true);
+    assert.equal(e.layout.value, 'general'); assert.equal(e.paper.value, 'DL');
+    e['show-phone'].checked = true; e['show-phone'].fire('change'); assert.equal(e['phone-number'].hidden, false);
+    e['delivery-template'].value = 'ring-bell'; e['delivery-template'].fire('change');
+    assert.equal(e['delivery-note'].textContent, 'Please ring the bell'); assert.equal(e['delivery-note'].hidden, false);
+    e['handling-template'].value = 'no-bend'; e['handling-template'].fire('change');
+    assert.equal(e['handling-label'].textContent, 'PLEASE DO NOT BEND'); assert.equal(e['handling-label'].hidden, false);
+    e['delivery-note'].matches['.phone-number, .hideable, .forsign'] = e['delivery-note'];
+    e.addresses.fire('contextmenu', event(e['delivery-note']));
+    assert.equal(e['delivery-template'].value, 'none'); assert.equal(e['delivery-note'].hidden, true);
+    for (const payload of ['<img src=x onerror=alert(1)>', '</script>', 'Unicode & 文字', '__proto__', '', 'unknown']) {
+        e['handling-template'].value = payload; e['handling-template'].fire('change');
+        assert.equal(e['handling-template'].value, 'none'); assert.equal(e['handling-label'].textContent, ''); assert.equal(e['handling-label'].hidden, true);
+    }
+    e['delivery-template'].value = 'safe-place'; e['delivery-template'].fire('change');
+    assert.equal(e['delivery-note'].textContent, 'Leave in mailbox or safe place if unattended');
+    e['handling-template'].value = 'fragile'; e['handling-template'].fire('change');
+    e['save-settings'].fire('click');
+    assert.deepEqual(Object.keys(stored()).sort(), ['font', 'height', 'paper', 'placement', 'preset', 'width']);
+    assert.ok(!JSON.stringify(stored()).includes('fragile'));
+    const next = popupHarness(html, { saved: stored() }).e;
+    assert.equal(next['show-phone'].checked, false); assert.equal(next['delivery-note'].hidden, true); assert.equal(next['handling-label'].hidden, true);
+});
+
+test('visible X/Y stay synchronized after rotation, manual positioning, content, font, drag, reset and print', async () => {
+    const entry = syntheticEntry(); entry.click(entry.first);
+    const { e, window, calls, stored } = popupHarness(await entry.html());
+    const startingX = Number.parseFloat(e['position-x'].value), startingY = Number.parseFloat(e['position-y'].value);
+    setXY(e, 21.2, 22.3); assertXY(e, 21.2, 22.3);
+    assert.notEqual(e.addresses.style.left, '21.2mm'); // rotated origin != visible left
+    e['font-size'].value = '18'; e['font-size'].fire('change'); assertXY(e, 21.2, 22.3);
+    e['handling-template'].value = 'care'; e['handling-template'].fire('change'); assertXY(e, 21.2, 22.3);
+    e['reset-position'].fire('click'); assertXY(e, startingX, startingY);
+    setXY(e, 30.5, 40.4);
+    e.dragHandle.fire('pointerdown', event(e.dragHandle, { button: 0, pointerId: 7, clientX: 100, clientY: 100 }));
+    window.fire('pointermove', { pointerId: 7, clientX: 137.8, clientY: 118.9 });
+    window.fire('pointerup', { pointerId: 7 }); assertXY(e, 40.5, 45.4);
+    e['save-settings'].fire('click'); assert.deepEqual(stored().placement, { x: 40.5, y: 45.4, rotation: 90 });
+    e.print.fire('click'); assert.equal(calls.print, 1); assertXY(e, 40.5, 45.4);
+    setXY(e, 50, 50); e['reset-position'].fire('click'); assertXY(e, 40.5, 45.4);
+    e['position-x'].value = ''; e.print.fire('click'); assert.equal(calls.print, 1); assert.match(e.status.textContent, /Enter X and Y/);
+    e['position-x'].value = '999'; e['save-settings'].fire('click'); assert.deepEqual(stored().placement, { x: 40.5, y: 45.4, rotation: 90 });
+    setXY(e, -10, 5); assert.match(e.status.textContent, /outside/);
+    const other = syntheticEntry(); other.click();
+    const opposite = popupHarness(await other.html(), { saved: stored() }).e;
+    assert.notEqual(opposite['position-x'].value, '40.5');
+});
+
+test('malformed stored preferences and invalid types do not opt into content or unsafe settings', async () => {
+    const entry = syntheticEntry(); entry.click(); const html = await entry.html();
+    for (const saved of ['{', '[]', 'null', { paper: '__proto__', font: '99', width: -2, height: 1000, preset: 'bogus', placement: { x: '9', y: null, rotation: '90' }, note: 'unsafe' }]) {
+        const { e } = popupHarness(html, { saved });
+        assert.equal(e.paper.value, 'A4'); assert.equal(e.layout.value, 'general'); assert.equal(e['font-size'].value, '16');
+        assert.equal(e['delivery-note'].hidden, true); assert.equal(e['handling-label'].hidden, true); assert.equal(e['phone-number'].hidden, true);
+        assertXY(e, (210 - 205 / 3.78) / 2, (297 - 100 / 3.78) / 2);
+    }
 });

@@ -74,11 +74,29 @@ async function expectAlertWithoutPopup(page, trigger, contains) {
     page.off('popup', register);
 }
 
+async function setXY(popup, x, y) {
+    await popup.locator('#position-x').fill(String(x));
+    await popup.locator('#position-y').fill(String(y));
+    await popup.locator('#position-y').press('Tab');
+}
+async function assertXY(popup, x, y) {
+    const actual = await popup.evaluate(() => {
+        const page = document.getElementById('page'), p = page.getBoundingClientRect();
+        const b = document.getElementById('addresses').getBoundingClientRect();
+        const scale = p.width / Number.parseFloat(page.style.width);
+        return { x: (b.left - p.left) / scale, y: (b.top - p.top) / scale };
+    });
+    await expectNearMm(await popup.locator('#position-x').inputValue(), x);
+    await expectNearMm(await popup.locator('#position-y').inputValue(), y);
+    await expectNearMm(actual.x, x);
+    await expectNearMm(actual.y, y);
+}
+
 test('source contains no hard-coded remote image, actual requests, remote update or telemetry', () => {
     const src = fs.readFileSync(script, 'utf8');
     assert.doesNotMatch(src, /googleusercontent|https?:\/\/[^\s"']+\.(?:png|jpe?g|gif|webp)|@require|@downloadURL|@updateURL|\bfetch\s*\(|XMLHttpRequest|sendBeacon\s*\(/i);
 });
-test('copy-button double-click preserves default A4 offsets and case, single click remains native', async t => {
+test('copy double-click opens neutral normal layout; selectable legacy A4 offsets; single click stays native', async t => {
     const { page, context, unexpected } = await fixture(t);
     await page.evaluate(() => {
         window.singleClicks = 0; window.unrelatedDouble = 0;
@@ -96,6 +114,11 @@ test('copy-button double-click preserves default A4 offsets and case, single cli
     assert.equal(await popup.locator('.street-line').allTextContents().then(a => a[0]), 'PO BOX 000');
     assert.equal(await popup.locator('.locality').textContent(), 'Darwin, NT 0800');
     assert.equal(await popup.locator('.phone-number').textContent(), '0000 000 000');
+    assert.equal(await popup.locator('#layout').inputValue(), 'general');
+    assert.equal(await popup.locator('#phone-number').isVisible(), false);
+    assert.equal(await popup.locator('#delivery-note').isVisible(), false);
+    assert.equal(await popup.locator('#handling-label').isVisible(), false);
+    await popup.locator('#layout').selectOption('original');
     await expectNearMm(await readInline(popup, 'top'), 120);
     await expectNearMm(await readInline(popup, 'left'), 26);
     assert.equal(await readInline(popup, 'transform'), 'none');
@@ -106,10 +129,14 @@ test('copy-button double-click preserves default A4 offsets and case, single cli
 test('address double-click rotates and retains the 70mm/26mm defaults, centering and reset', async t => {
     const { page, unexpected } = await fixture(t);
     const popup = await openPopup(page, '#primary span:first-child');
+    assert.equal(await popup.locator('#layout').inputValue(), 'general');
+    assert.equal(await popup.locator('#delivery-note').isVisible(), false);
+    assert.equal(await popup.locator('#handling-label').isVisible(), false);
+    await popup.locator('#layout').selectOption('original');
     await expectNearMm(await readInline(popup, 'top'), 70);
     await expectNearMm(await readInline(popup, 'left'), 26);
     assert.equal(await readInline(popup, 'transform'), 'rotate(90deg)');
-    assert.equal(await popup.locator('#no-bend').isVisible(), true);
+    assert.equal(await popup.locator('#handling-label').isVisible(), false);
     await popup.locator('.recipient').dblclick();
     assert.notEqual(await readInline(popup, 'top'), '70mm');
     await popup.locator('.recipient').dblclick();
@@ -164,6 +191,7 @@ test('repeated address rows and nested populated address containers refuse to pr
 test('pointer drag, Escape and right-click optional fields remain functional', async t => {
     const { page } = await fixture(t);
     const popup = await openPopup(page);
+    await popup.locator('#layout').selectOption('original');
     const handle = popup.locator('#dragHandle');
     await handle.scrollIntoViewIfNeeded();
     const box = await handle.boundingBox();
@@ -176,10 +204,15 @@ test('pointer drag, Escape and right-click optional fields remain functional', a
     await popup.keyboard.press('Escape');
     await expectNearMm(await readInline(popup, 'top'), 120);
     await expectNearMm(await readInline(popup, 'left'), 26);
-    await popup.locator('.phone-number').click({ button: 'right' });
-    assert.equal(await popup.locator('.phone-number').isVisible(), false);
-    await popup.locator('.hideable').click({ button: 'right' });
-    assert.equal(await popup.locator('.hideable').isVisible(), false);
+    await popup.locator('#show-phone').check();
+    assert.equal(await popup.locator('#phone-number').isVisible(), true);
+    await popup.locator('#phone-number').click({ button: 'right' });
+    assert.equal(await popup.locator('#phone-number').isVisible(), false);
+    assert.equal(await popup.locator('#show-phone').isChecked(), false);
+    await popup.locator('#delivery-template').selectOption('safe-place');
+    await popup.locator('#delivery-note').click({ button: 'right' });
+    assert.equal(await popup.locator('#delivery-note').isVisible(), false);
+    assert.equal(await popup.locator('#delivery-template').inputValue(), 'none');
 });
 test('paper presets, custom bounds, save layout only, and print stylesheet', async t => {
     const { page } = await fixture(t);
@@ -197,11 +230,12 @@ test('paper presets, custom bounds, save layout only, and print stylesheet', asy
     await popup.locator('#paper-width').fill('240');
     await popup.locator('#paper-height').fill('110');
     await popup.locator('#font-size').fill('12');
+    await setXY(popup, 30, 25);
     await popup.locator('#save-settings').click();
     assert.equal(await popup.locator('#page').evaluate(e => e.style.width), '240mm');
     assert.equal(await popup.locator('#page').evaluate(e => e.style.height), '110mm');
     const stored = await popup.evaluate(() => JSON.parse(localStorage.getItem('ebay-web-assistant:print-settings:v1')));
-    assert.deepEqual(stored, { paper: 'custom', width: 240, height: 110, font: 12 });
+    assert.deepEqual(stored, { paper: 'custom', width: 240, height: 110, font: 12, preset: 'general', placement: { x: 30, y: 25, rotation: 0 } });
     await popup.evaluate(() => { window.printCalls = 0; window.print = () => window.printCalls++; window.confirm = () => true; });
     await popup.locator('#paper-width').fill('50');
     await popup.locator('#print').click();
@@ -216,15 +250,22 @@ test('paper presets, custom bounds, save layout only, and print stylesheet', asy
     const again = await openPopup(page);
     assert.equal(await again.locator('#paper').inputValue(), 'custom');
     assert.equal(await again.locator('#font-size').inputValue(), '12');
+    await assertXY(again, 30, 25);
 });
-test('local image is explicitly chosen, browser-only, removable and MIME restricted', async t => {
+test('local image opt-in, rotated placement preserved during replacement, MIME restricted', async t => {
     const { page, unexpected } = await fixture(t);
-    const popup = await openPopup(page);
+    const popup = await openPopup(page, '#primary span:first-child');
+    await setXY(popup, 30, 35);
     assert.equal(await popup.locator('#local-image').isVisible(), false);
     const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX1cAAAAASUVORK5CYII=', 'base64');
     await popup.locator('#local-file').setInputFiles({ name: 'synthetic-pixel.png', mimeType: 'image/png', buffer: pixel });
     await popup.locator('#local-image').waitFor({ state: 'visible' });
     assert.match(await popup.locator('#local-image').getAttribute('src'), /^blob:/);
+    await assertXY(popup, 30, 35);
+    const tall = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAAyCAIAAAD5rp3eAAAAEklEQVR4nGP4z8AARAyjFC0oAICaY530ZJedAAAAAElFTkSuQmCC', 'base64');
+    await popup.locator('#local-file').setInputFiles({ name: 'synthetic-tall.png', mimeType: 'image/png', buffer: tall });
+    await popup.locator('#local-image').waitFor({ state: 'visible' });
+    await assertXY(popup, 30, 35);
     await popup.locator('#remove-image').click();
     assert.equal(await popup.locator('#local-image').getAttribute('src'), null);
     await popup.locator('#local-file').setInputFiles({ name: 'untrusted.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg/>') });
@@ -242,4 +283,71 @@ test('blocked popup reports failure and releases Blob URL', async t => {
     });
     await expectAlertWithoutPopup(page, '#copy', /blocked/);
     assert.equal(await page.evaluate(() => window.revocations), 1);
+});
+
+test('opt-in templates use fixed text, reject hostile option values and never persist phone/notes', async t => {
+    const { page, unexpected } = await fixture(t);
+    await page.evaluate(() => localStorage.setItem('ebay-web-assistant:print-settings:v1', JSON.stringify({
+        paper: 'A4', width: 210, height: 297, font: 16, showPhone: true, note: 'not a supported setting', handling: 'no-bend'
+    })));
+    const popup = await openPopup(page, '#primary span:first-child');
+    assert.equal(await popup.locator('#phone-number').isVisible(), false);
+    assert.equal(await popup.locator('#delivery-note').isVisible(), false);
+    assert.equal(await popup.locator('#handling-label').isVisible(), false);
+    await popup.locator('#show-phone').check();
+    await popup.locator('#delivery-template').selectOption('ring-bell');
+    await popup.locator('#handling-template').selectOption('no-bend');
+    assert.equal(await popup.locator('#phone-number').isVisible(), true);
+    assert.equal(await popup.locator('#delivery-note').textContent(), 'Please ring the bell');
+    assert.equal(await popup.locator('#handling-label').textContent(), 'PLEASE DO NOT BEND');
+    for (const payload of ['<img src=x onerror=alert(1)>', '</script>', 'Unicode & 文字', '__proto__', '', 'unknown']) {
+        await popup.locator('#handling-template').evaluate((select, payload) => {
+            const opt = document.createElement('option'); opt.value = payload; opt.textContent = payload;
+            select.append(opt); select.value = payload; select.dispatchEvent(new Event('change'));
+            opt.remove();
+        }, payload);
+        assert.equal(await popup.locator('#handling-template').inputValue(), 'none');
+        assert.equal(await popup.locator('#handling-label').isVisible(), false);
+        assert.equal(await popup.locator('#handling-label').textContent(), '');
+    }
+    await popup.locator('#delivery-template').selectOption('safe-place');
+    assert.equal(await popup.locator('#delivery-note').textContent(), await popup.locator('#delivery-template option:checked').textContent());
+    await popup.locator('#handling-template').selectOption('care');
+    await popup.locator('#save-settings').click();
+    const stored = await popup.evaluate(() => JSON.parse(localStorage.getItem('ebay-web-assistant:print-settings:v1')));
+    assert.deepEqual(Object.keys(stored).sort(), ['font', 'height', 'paper', 'placement', 'preset', 'width']);
+    assert.deepEqual(Object.keys(stored.placement).sort(), ['rotation', 'x', 'y']);
+    await popup.close();
+    const next = await openPopup(page);
+    assert.equal(await next.locator('#phone-number').isVisible(), false);
+    assert.equal(await next.locator('#delivery-note').isVisible(), false);
+    assert.equal(await next.locator('#handling-label').isVisible(), false);
+    assert.deepEqual(unexpected, []);
+});
+
+test('visible X/Y measure the transformed address box and remain after font/label/print; reject invalid values', async t => {
+    const { page } = await fixture(t);
+    const popup = await openPopup(page, '#primary span:first-child');
+    await setXY(popup, 24.5, 35.6);
+    await assertXY(popup, 24.5, 35.6);
+    await popup.locator('#font-size').fill('18');
+    await popup.locator('#font-size').press('Tab');
+    await assertXY(popup, 24.5, 35.6);
+    await popup.locator('#handling-template').selectOption('care');
+    await assertXY(popup, 24.5, 35.6);
+    await popup.locator('#save-settings').click();
+    await setXY(popup, 30, 45);
+    await popup.keyboard.press('Escape');
+    await assertXY(popup, 24.5, 35.6);
+    await popup.evaluate(() => { window.printCalls = 0; window.print = () => window.printCalls++; window.confirm = () => true; });
+    await popup.locator('#position-x').fill('');
+    await popup.locator('#print').click();
+    assert.equal(await popup.evaluate(() => window.printCalls), 0);
+    assert.match(await popup.locator('#status').textContent(), /Enter X and Y/);
+    await setXY(popup, 24.5, 35.6);
+    await popup.locator('#print').click();
+    assert.equal(await popup.evaluate(() => window.printCalls), 1);
+    await assertXY(popup, 24.5, 35.6);
+    await setXY(popup, -10, 5);
+    assert.match(await popup.locator('#status').textContent(), /outside/);
 });

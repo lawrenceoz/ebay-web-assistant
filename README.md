@@ -2,17 +2,17 @@
 
 [![Userscript tests](https://github.com/lawrenceoz/ebay-web-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/lawrenceoz/ebay-web-assistant/actions/workflows/ci.yml)
 
-**Preview release candidate · v1.4.0-rc.1 (experimental)**
+**Preview release candidate · v1.4.0-rc.2 (experimental)**
 
 A lightweight userscript that turns a shipping address on an eBay Australia order-details page into a printable preview, without copying buyer information into a third-party service.
 
 ## What this candidate does
 
-- Double-click the native **Copy address to clipboard** button for the original, unrotated A4 layout (26 mm from the left, 120 mm from the top).
-- Double-click an address area for the original 90-degree rotated A4 layout (26 mm from the left, 70 mm from the top).
+- Double-click the native **Copy address to clipboard** button for a normal print preview, or double-click an address area for a 90-degree rotated preview.
+- The default General layout centers the visible address block on the chosen paper. For the former A4 placement, select Original layout (the unrotated CSS origin is 26 mm from the left and 120 mm from the top in normal mode, or 70 mm from the top in rotated mode).
 - Choose A4, DL, C6, C5, US #10, or a custom paper size and font size.
-- Drag the address block, double-click it to toggle centering, or press Esc to restore its starting position.
-- Hide the optional phone number, delivery note, or local image with the right mouse button.
+- Adjust visible X/Y placement in millimetres, drag the address block, double-click it to toggle centering on the appropriate axis, or press Esc to restore its starting position.
+- Phone number, delivery note, handling label and local image are off by default. Opt into these for the current preview only; right-click the optional item to hide or remove it.
 - Select a local PNG, JPEG, or WebP image when needed. It is never uploaded or remembered.
 - Print from the preview. A warning identifies content likely to extend outside the paper.
 
@@ -30,9 +30,15 @@ Ordinary single-click copying remains managed by eBay. Double-click handling doe
 
 ## Settings and privacy
 
-**Save paper & font** remembers only generic page dimensions, paper preset, and font size in the browser's local storage. Dragged positions and optional images apply to the current preview only. Reset layout position with Esc or **Reset position**.
+**Starting layout:** General centers the visible address box; Original restores the earlier CSS origin values for A4, scaled proportionally for other paper sizes. The trigger still chooses normal or 90-degree rotation initially; the Orientation control allows an override. Neither layout automatically prints a phone number, delivery note or handling label.
 
-Address parsing and preview rendering happen in the browser. There is no remote image, telemetry, external library, upload, or clipboard-reading request in the runtime script. It runs only on the matched Australian order-details page. Buyer name, address, phone number and local image are not saved by the script in local storage. The browser's print system may retain its own data or PDF files; handle those according to your own privacy and retention requirements.
+**X/Y placement:** X is the visible address block's left offset from the paper edge and Y is its top offset, measured in millimetres even in rotated mode. Values stay synchronized when dragging, centering, changing font or optional content, and resetting. An address outside the paper produces a warning. Review the physical preview rather than relying only on the coordinates.
+
+**Save layout** remembers only generic paper dimensions, paper/starting-layout preset, font size and one X/Y calibration associated with the saved paper, preset and orientation. The other orientation uses the selected layout's defaults. A newly saved calibration becomes the current reset position. Esc or **Reset position** returns to the starting coordinates for the current preview. Older paper/font settings migrate without enabling any optional printed content.
+
+**Optional content:** Select a delivery-note or handling-label template only if it applies to this parcel. Templates are fixed plain text, not carrier-service guarantees. The phone checkbox is available only when the script has an unambiguous phone field; checking it includes the phone on the current print. All optional selections and local images reset when a new preview opens. No arbitrary note text, buyer detail, image or optional-content selection is saved.
+
+Address parsing and preview rendering happen in the browser. There is no remote image, telemetry, external library, upload, or clipboard-reading request in the runtime script. It runs only on the matched Australian order-details page. Buyer name, address, phone number, optional note/label selection and local image are not saved by the script in local storage. The browser's print system may retain its own data or PDF files; handle those according to your own privacy and retention requirements.
 
 The preview preserves names and street casing; recognized Australian states are normalized to their standard abbreviations, and postcodes retain leading zeroes. A clearly punctuation-separated duplicate suburb is removed. Text that might be part of a legitimate street name is kept, so some eBay layouts may require a manual address check. Unrecognized, foreign or incomplete addresses are refused rather than guessed.
 
@@ -41,10 +47,10 @@ The preview preserves names and street casing; recognized Australian states are 
 ## Supported scope and limitations
 
 - Current selector scope is the legacy eBay Australia shipping-address markup inherited from the original script. Other regions, international address formats, seller hub redesigns and additional account configurations are not supported by this candidate.
-- Actual eBay DOM, browser extension installation and a physical printer have not yet been verified. The dependency-free synthetic tests and Chromium-based synthetic-page browser tests passed in [GitHub Actions](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51799535113). See [TESTING.md](./TESTING.md).
+- Actual eBay DOM, browser extension installation and a physical printer have not yet been verified. RC2's dependency-free synthetic suite passes locally; its updated Chromium browser suite is prepared but pending execution. The earlier RC1 baseline passed Chromium tests in [GitHub Actions](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51799535113). See [TESTING.md](./TESTING.md).
 - The layout uses millimetres and CSS paper sizes, but browsers and drivers may override them or have a non-printable margin. Long names, large fonts and rotated layouts can require manual positioning. Do not send a parcel without checking the destination.
 - A4 remains the default. Small envelopes may need a smaller font or a normal orientation.
-- The default delivery note and rotated “PLEASE DO NOT BEND” label are inherited from the original script. Hide optional sections when they do not apply.
+- Delivery notes, handling labels and phone display are optional per parcel, including in the Original layout. They do not establish or modify a carrier shipping service.
 - This version is in English. Other interface languages can be added in later releases.
 
 ## Development
@@ -63,8 +69,8 @@ Node.js 20+ is required for development. The two test suites use fabricated orde
 
 ## Release status and license
 
-This is an experimental source preview, not a stable release. Synthetic browser automation has passed in CI; live eBay integration and physical printing still need verification. See the [release checklist](./RELEASE-CHECKLIST.md).
+This is an experimental source preview, not a stable release. RC1 synthetic browser automation passed in CI; RC2's revised browser suite and live eBay integration and physical printing still need verification. See the [release checklist](./RELEASE-CHECKLIST.md).
 
 The published source and project documentation are licensed under the [GNU General Public License v3.0 only](./LICENSE) (GPL-3.0-only).
 
-Suggested future work: validate the live Australian page, support more international address adapters, improve layout calibration/persistence, add address-label templates, and provide install/release assets after the stable release is ready.
+Suggested future work: validate the live Australian page, support more international address adapters, extend per-paper layout calibration, add address-label templates, and provide install/release assets after the stable release is ready.
