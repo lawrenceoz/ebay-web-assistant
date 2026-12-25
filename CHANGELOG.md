@@ -4,7 +4,7 @@
 
 - Remove the separate page-level Print preview button, flex-break and wrapper styling in response to hover flicker and unwanted positioning. Keep the original Copy and address-area double-clicks; ordinary Copy single click remains native.
 - Append the English “Double-click to print envelope” hint to the exact recognized native Copy tooltip/title only, preserving native markup and accessible name. Follow associated lazy or replaced overlays idempotently; do not modify unrelated, hidden-address or ambiguous tooltips.
-- Preserve RC9 permanent about:blank DOM-only preview, cache safeguards and all print controls. 31 local synthetic tests passed; updated Chromium and actual live-tooltip verification remain pending.
+- Preserve RC9 permanent about:blank DOM-only preview, cache safeguards and all print controls. All 31 synthetic integration and 29 Chromium tests passed in [GitHub Actions](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51856736198); actual live-tooltip verification remains pending.
 
 ## 1.4.0-rc.9 — experimental preview candidate
 

@@ -25,7 +25,7 @@ The current candidate is an experimental source preview; it is not a stable rele
 - [x] Verify all 29 RC9 Chromium browser cases in clean CI ([passing run](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51854141753)).
 - [ ] Retest permanent about:blank preview in a real Vivaldi workspace and verify the real adjacent buttons.
 - [x] RC10 native Copy tooltip/title association, hint idempotence, no added controls/layout and both prior double-click synthetic checks.
-- [ ] Verify RC10 updated Chromium browser suite in clean CI.
+- [x] Verify all 29 RC10 Chromium cases in clean CI ([passing run](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51856736198)).
 - [ ] Verify live eBay tooltip wording and actual copy/double-click workflow in Chrome/Vivaldi.
 - [ ] Verify actual userscript-manager storage permissions/cache lifecycle.
 - [ ] Confirm carrier requirements before using the optional unsigned declaration; never present it as verified official approval.
