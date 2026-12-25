@@ -9,9 +9,23 @@ const { webcrypto } = require('node:crypto');
 const source = fs.readFileSync(path.join(__dirname, '..', 'ebay-web-assistant.user.js'), 'utf8');
 const defaultFields = ['Example McName', 'PO BOX 000', 'Darwin', 'Northern Territory', '0800', 'Australia'];
 
+// The VM doubles model the browser's WebIDL brand checks, so plain
+// objects cannot spoof a trusted Event or a Document/Window relationship.
+class SyntheticEvent {
+    #type;
+    constructor(type, options = {}) {
+        this.#type = type;
+        Object.assign(this, { prevented: false, stopped: false, isTrusted: false, ...options });
+    }
+    get type() { return this.#type; }
+    initEvent(type) { this.#type = type; this.isTrusted = false; }
+    preventDefault() { this.prevented = true; }
+    stopPropagation() { this.stopped = true; }
+}
 class EventTarget {
     handlers = new Map();
     addEventListener(type, callback) {
+        if (!(this instanceof EventTarget)) throw new TypeError('unbranded target');
         const handlers = this.handlers.get(type) || [];
         handlers.push(callback);
         this.handlers.set(type, handlers);
@@ -20,29 +34,58 @@ class EventTarget {
         this.handlers.set(type, (this.handlers.get(type) || []).filter(handler => handler !== callback));
     }
     fire(type, event = {}) {
-        for (const handler of [...(this.handlers.get(type) || [])]) handler(event);
+        const native = event instanceof SyntheticEvent ? event : new SyntheticEvent(type, event);
+        for (const handler of [...(this.handlers.get(type) || [])]) handler(native);
     }
     dispatchEvent(event) { this.fire(event.type, event); return !event.defaultPrevented; }
 }
 class Element extends EventTarget {
     constructor({ id = '', textContent = '', value = '', hidden = false } = {}) {
         super();
-        Object.assign(this, { id, textContent, value, hidden, style: {}, dataset: {}, matches: {}, lists: {}, files: [], pointer: null });
+        Object.assign(this, { id, textContent, value, hidden, style: {}, dataset: {}, matches: {}, lists: {}, files: [], pointer: null, isConnected: true, nodeType: 1, adjacent: [] });
     }
     closest(selector) { return this.matches[selector] || null; }
     querySelectorAll(selector) { return this.lists[selector] || []; }
     querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+    getAttribute(name) {
+        if (!(this instanceof Element)) throw new TypeError('unbranded element');
+        if (name === 'data-sender-ready') return this.dataset.senderReady ?? null;
+        return this[name] ?? null;
+    }
+    setAttribute(name, value) { this[name] = String(value); }
     removeAttribute(name) { delete this[name]; }
+    getClientRects() { return this.isConnected && !this.hidden ? [{}] : []; }
+    insertAdjacentElement(position, element) { assert.equal(position, 'afterend'); this.adjacent.push(element); element.isConnected = true; element.previousElementSibling = this; }
+    remove() { this.isConnected = false; }
     setPointerCapture(id) { this.pointer = id; }
     hasPointerCapture(id) { return this.pointer === id; }
     releasePointerCapture() { this.pointer = null; }
 }
-function event(target, options = {}) {
-    return { target, prevented: false, stopped: false, preventDefault() { this.prevented = true; },
-        stopPropagation() { this.stopped = true; }, ...options };
+class SyntheticDocument extends EventTarget {
+    #url = 'about:blank';
+    #view = null;
+    #root = new Element();
+    constructor(url = 'about:blank', view = null) { super(); this.#url = url; this.#view = view; }
+    get URL() { return this.#url; }
+    set URL(value) { this.#url = value; }
+    get defaultView() { return this.#view; }
+    set defaultView(value) { this.#view = value; }
+    get documentElement() { return this.#root; }
+    getElementById(id) {
+        if (!(this instanceof SyntheticDocument)) throw new TypeError('unbranded document');
+        return this.elements?.[id] || null;
+    }
+    createEvent() {
+        if (!(this instanceof SyntheticDocument)) throw new TypeError('unbranded document');
+        return new SyntheticEvent('');
+    }
 }
-function syntheticEntry({ fields = defaultFields, second = null, phone = '0000 000 000', blocked = false, throwOnOpen = false, gmStore = null } = {}) {
-    const document = new Element(), first = new Element(), copy = new Element(), unrelated = new Element();
+function event(target, options = {}) {
+    return new SyntheticEvent('', { target, ...options });
+}
+function syntheticEntry({ fields = defaultFields, second = null, phone = '0000 000 000', blocked = false, throwOnOpen = false, gmStore = null, nativeDOMUnavailable = false, popupFailure = null, noCopy = false, hiddenAddress = false } = {}) {
+    const document = new SyntheticDocument('https://www.ebay.com.au/mesh/ord/details?fixture=1'), first = new Element(), copy = new Element(), unrelated = new Element();
+    document.lists = {}; document.querySelectorAll = selector => document.lists[selector] || [];
     const selector = '.tooltip__host.clickable', copySelector = 'button[aria-label="Copy address to clipboard."]';
     const createArea = list => {
         const area = new Element();
@@ -54,24 +97,62 @@ function syntheticEntry({ fields = defaultFields, second = null, phone = '0000 0
     first.matches['.address'] = first;
     const areas = [first, ...(second ? [createArea(second)] : [])];
     document.lists['.address'] = areas;
+    if (hiddenAddress) for (const area of areas) area.hidden = true;
+    document.lists[copySelector] = noCopy ? [] : [copy];
+    document.body = new Element(); document.createElement = () => new Element();
     document.lists['.phone.ship-itm ' + selector] = phone ? [new Element({ textContent: phone })] : [];
     copy.matches[copySelector] = copy;
-    const calls = { alerts: [], created: [], revoked: [], opened: [], intervals: [], cleared: [], gm: [] };
-    const popup = { closed: false, opener: {} };
-    const window = {
-        open(url, target, options) {
-            calls.opened.push({ url, target, options });
-            if (throwOnOpen) throw new Error('synthetic open failure');
-            return blocked ? null : popup;
+    const calls = { alerts: [], created: [], revoked: [], opened: [], navigated: [], closed: 0, observers: [], intervals: [], cleared: [], gm: [] };
+    const popup = new EventTarget();
+    Object.assign(popup, {
+        closed: popupFailure === 'closed', opener: null,
+        location: { href: 'about:blank', replace(url) {
+            calls.navigated.push({ url, opener: popup.opener });
+            if (popupFailure === 'navigation') throw new Error('synthetic navigation failure');
+            this.href = url;
+        } },
+        close() { calls.closed++; this.closed = true; }
+    });
+    let popupDoc = new SyntheticDocument(popupFailure === 'wrong-document' ? 'https://example.invalid/' : 'about:blank', popup);
+    Object.defineProperty(popup, 'document', { configurable: true,
+        get() { return popupDoc; },
+        set(doc) {
+            popupDoc = doc;
+            if (doc instanceof SyntheticDocument) {
+                const prior = doc.defaultView;
+                if (prior?.handlers) popup.handlers = prior.handlers;
+                popup.localStorage = prior?.localStorage;
+                doc.defaultView = popup;
+            }
         }
-    };
+    });
+    if (popupFailure === 'fake-handle') popupDoc = { URL: 'about:blank', defaultView: popup };
+
+    if (popupFailure === 'inaccessible') Object.defineProperty(popup, 'document', { get() { throw new Error('synthetic inaccessible handle'); } });
+    function openFrom(owner, route, url, target, options) {
+        calls.opened.push({ route, url, target, options, receiver: owner });
+        if (throwOnOpen) throw new Error('synthetic open failure');
+        if (blocked) return null;
+        if (popupFailure === 'same-window') return owner;
+        popup.opener = popupFailure === 'unowned' ? {} : owner;
+        return popup;
+    }
+    const window = { document, open(url, target, options) { return openFrom(this, 'ordinary', url, target, options); } };
+    document.defaultView = window;
+    if (popupFailure === 'detach') {
+        Object.defineProperty(popup, 'opener', { get() { return window; }, set() {} });
+    }
+
     const sandbox = {
-        document, window, Element, Blob, crypto: webcrypto, Object, Set, Array, Number, String,
+        document, window, Element, Document: nativeDOMUnavailable ? undefined : SyntheticDocument, Event: SyntheticEvent, EventTarget, Blob, crypto: webcrypto, Object, Set, Array, Number, String,
         alert: text => calls.alerts.push(text),
         URL: {
             createObjectURL(blob) { calls.created.push(blob); return 'blob:synthetic-' + calls.created.length; },
             revokeObjectURL(url) { calls.revoked.push(url); }
         },
+        getComputedStyle() { return { visibility: 'visible' }; },
+        MutationObserver: class { constructor(cb) { calls.observers.push(cb); } observe() {} },
+        setTimeout(fn) { fn(); return 1; },
         setInterval(fn, wait) { calls.intervals.push({ fn, wait }); return calls.intervals.length; },
         clearInterval(id) { calls.cleared.push(id); }
     };
@@ -82,10 +163,10 @@ function syntheticEntry({ fields = defaultFields, second = null, phone = '0000 0
     }
     // Execute the exact shipped entry point, not an extracted/reimplemented parser.
     vm.runInNewContext(source, sandbox, { filename: 'ebay-web-assistant.user.js' });
-    function click(target = copy, type = 'dblclick') {
-        const e = event(target); document.fire(type, e); return e;
+    function click(target = copy, type = 'dblclick', trusted = true) {
+        const e = event(target, { isTrusted: trusted }); document.fire(type, e); return e;
     }
-    return { calls, popup, click, copy, first, areas, unrelated, async html() { return calls.created.at(-1).text(); } };
+    return { calls, popup, click, copy, first, areas, unrelated, document, copySelector, async html() { return calls.created.at(-1).text(); } };
 }
 
 const CACHE_KEY = 'ebay-web-assistant:remembered-settings:v2';
@@ -147,11 +228,8 @@ function popupHarness(html, { saved, remember = false, gmStore = null, bind = tr
         }
         return { left, top, width, height, right: left + width, bottom: top + height };
     };
-    const window = new EventTarget(), document = new EventTarget();
-    document.getElementById = id => e[id];
-    document.documentElement = { dataset: {} };
-    document.URL = 'blob:synthetic-1';
-    document.createEvent = () => ({ initEvent(type) { this.type = type; } });
+    const window = new EventTarget(), document = new SyntheticDocument('blob:synthetic-1', window);
+    document.elements = e;
     const calls = { print: 0, confirm: 0, created: [], revoked: [] };
     window.print = () => calls.print++;
     window.confirm = () => { calls.confirm++; return true; };
@@ -339,8 +417,83 @@ test('HTML and script injection are escaped; restrictive CSP and no remote asset
 test('blocked or throwing window.open returns safe failure, revokes URL, leaves native handler', () => {
     for (const options of [{ blocked: true }, { throwOnOpen: true }]) {
         const entry = syntheticEntry(options);
-        assert.equal(entry.click().prevented, false); assert.match(entry.calls.alerts[0], /blocked/);
+        assert.equal(entry.click().prevented, false); assert.match(entry.calls.alerts[0], /could not open/);
         assert.deepEqual(entry.calls.revoked, ['blob:synthetic-1']);
+    }
+});
+test('trusted ordinary opener uses one owned blank, direct route selected only if native DOM interfaces missing', async () => {
+    const entry = syntheticEntry();
+    assert.equal(entry.click(entry.copy, 'dblclick', false).prevented, false);
+    assert.equal(entry.calls.opened.length, 0);
+    assert.equal(entry.click().prevented, true);
+    assert.equal(entry.calls.opened.length, 1);
+    assert.equal(entry.calls.opened[0].route, 'ordinary');
+    assert.equal(entry.calls.opened[0].url, 'about:blank');
+    assert.equal(entry.calls.opened[0].target, '_blank');
+    assert.deepEqual(entry.calls.navigated, [{url:'blob:synthetic-1', opener:null}]);
+    assert.equal(entry.popup.opener, null);
+    assert.match(await entry.html(), /Content-Security-Policy/);
+    const wrapped = syntheticEntry();
+    const foreignRealmTarget = { nodeType: 1, closest: selector => wrapped.copy.closest(selector) };
+    assert.equal(foreignRealmTarget instanceof Element, false);
+    assert.equal(wrapped.click(foreignRealmTarget).prevented, true);
+    assert.equal(wrapped.calls.opened.length, 1);
+    const limited = syntheticEntry({nativeDOMUnavailable:true, gmStore:new Map()});
+    assert.equal(limited.click().prevented, true);
+    assert.equal(limited.calls.opened.length, 1);
+    assert.equal(limited.calls.opened[0].url, 'blob:synthetic-1');
+    assert.equal(limited.calls.navigated.length, 0);
+    assert.equal(limited.calls.intervals.length, 1); // URL cleanup only, no privileged cache
+    assert.equal(limited.calls.gm.length, 0);
+});
+test('visible independent print action supports native trusted click, no duplicate, dynamic replacement and hidden address', () => {
+    const entry = syntheticEntry();
+    const button = entry.copy.adjacent[0];
+    assert.equal(button.textContent, 'Print preview');
+    assert.equal(button['data-ebay-web-assistant-print'], 'true');
+    button.fire('click', event(button, {isTrusted:false})); assert.equal(entry.calls.opened.length, 0);
+    button.fire('click', event(button, {isTrusted:true, detail:1})); assert.equal(entry.calls.opened.length, 1);
+    button.fire('click', event(button, {isTrusted:true, detail:2})); assert.equal(entry.calls.opened.length, 1);
+    // Even when Copy is nested in an address, a double-click on the new
+    // button is not routed again through the delegated address handler.
+    button.matches['.address'] = entry.first;
+    button.matches['[data-ebay-web-assistant-print]'] = button;
+    assert.equal(entry.click(button).prevented, false);
+    assert.equal(entry.calls.opened.length, 1);
+
+    entry.calls.observers[0](); assert.equal(entry.copy.adjacent.length, 1);
+    const replacement = new Element();
+    entry.copy.isConnected = false;
+    entry.document.lists[entry.copySelector] = [replacement];
+    entry.calls.observers[0]();
+    assert.equal(button.isConnected, false); assert.equal(replacement.adjacent.length, 1);
+    entry.first.hidden = true;
+    replacement.adjacent[0].fire('click', event(replacement.adjacent[0], {isTrusted:true, detail:1}));
+    assert.equal(entry.calls.opened.length, 1); // hidden before observer refresh
+    entry.calls.observers[0]();
+    assert.equal(replacement.adjacent[0].isConnected, false);
+    const hidden = syntheticEntry({hiddenAddress:true});
+    assert.equal(hidden.copy.adjacent.length, 0);
+    assert.equal(hidden.click().prevented, false); assert.equal(hidden.calls.opened.length, 0);
+    assert.match(hidden.calls.alerts[0], /not fully visible/);
+    const partial = syntheticEntry();
+    partial.first.lists['.tooltip__host.clickable'][1].hidden = true;
+    partial.calls.observers[0]();
+    assert.equal(partial.copy.adjacent[0].isConnected, false);
+    assert.equal(partial.click().prevented, false); assert.equal(partial.calls.opened.length, 0);
+
+    const absent = syntheticEntry({noCopy:true}); assert.equal(absent.copy.adjacent.length, 0);
+});
+test('unowned and inaccessible handles are never navigated or closed; owned failure cleans up', () => {
+    for (const popupFailure of ['closed','wrong-document','inaccessible','unowned','same-window','fake-handle','detach','navigation']) {
+        const entry = syntheticEntry({popupFailure});
+        assert.equal(entry.click().prevented, false);
+        assert.equal(entry.calls.opened.length, 1);
+        assert.equal(entry.calls.navigated.length, popupFailure === 'navigation' ? 1 : 0);
+        assert.equal(entry.calls.closed, ['detach','navigation'].includes(popupFailure) ? 1 : 0);
+        assert.deepEqual(entry.calls.revoked, ['blob:synthetic-1']);
+        assert.equal(entry.calls.intervals.length, 0);
+        assert.match(entry.calls.alerts[0], /could not be prepared safely/);
     }
 });
 test('successful popup Blob URL revoked after closure', () => {
@@ -618,6 +771,10 @@ test('manager-scoped automatic settings: migrate safely, trusted updates only, r
     assert.equal(e['sender-input'].value, 'Example Sender\nPO BOX 000');
     assert.equal(e['remember-settings'].checked, true); assert.equal(e['remember-settings'].disabled, false);
     assert.equal(gm.has(CACHE_KEY), false); // recall alone is not a write
+    e['sender-input'].value = 'Fake event must not save';
+    for (const callback of e['sender-input'].handlers.get('input')) callback({ isTrusted: true });
+    assert.equal(gm.has(CACHE_KEY), false);
+
     e['sender-input'].value = 'Example Return\nEXAMPLE-文字 & <img src=x>';
     e['sender-input'].fire('input', { isTrusted: false });
     assert.equal(gm.has(CACHE_KEY), false);
@@ -701,7 +858,7 @@ test('unsigned code-only aviation declaration is opt-in and removable without ne
     assert.match(html, /Aviation Security and Dangerous Goods Declaration\*/);
     assert.match(html, /<text[^>]*>Sign here:<\/text>/);
     assert.match(html, /stroke-dasharray="5 2.5"/);
-    assert.match(html, /<g id="signing-hand-icon" transform="matrix\(1 0 0 0\.97 342 25\.15\)" fill="black"[^>]*>\s*<path d="M3 36\.8[\s\S]*? Z"\/>/);
+    assert.match(html, /<g id="signing-hand-icon" transform="matrix\(1 0 0 0\.97 274\.5 25\.15\)" fill="black"[^>]*>\s*<path d="M3 36\.8[\s\S]*? Z"\/>/);
     assert.deepEqual([...html.matchAll(/<tspan x="3" y="(\d+)">([^<]*)<\/tspan>/g)].map(m => [Number(m[1]), m[2]]), [
         [78, '*I, the sender, acknowledge that this article may be carried'],
         [90, 'by air and will be subject to aviation security and clearing'],

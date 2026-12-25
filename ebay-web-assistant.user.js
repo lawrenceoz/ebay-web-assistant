@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         eBay Web Assistant
 // @namespace    urn:ebay-web-assistant:lawrenceoz
-// @version      1.4.0-rc.7
+// @version      1.4.0-rc.8
 // @description  Local shipping-address print previews for eBay Australia.
 // @author       LawrenceOZ
 // @license      GPL-3.0-only
@@ -9,7 +9,7 @@
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_deleteValue
-// @run-at       document-end
+// @run-at       document-idle
 // ==/UserScript==
 
 // SPDX-License-Identifier: GPL-3.0-only
@@ -24,6 +24,51 @@
     const SENDER_CACHE_KEY = 'ebay-web-assistant:sender-address:v1'; // legacy migration only
     const SETTINGS_CACHE_KEY = 'ebay-web-assistant:remembered-settings:v2';
     const LEGACY_LAYOUT_KEY = 'ebay-web-assistant:print-settings:v1';
+    // Brand-check the privileged popup/cache boundary with native realm
+    // methods. A missing manager DOM interface must not prevent startup.
+    const nativeDOM = (() => {
+        try {
+            return {
+                domURL: Object.getOwnPropertyDescriptor(Document.prototype, 'URL')?.get,
+                domView: Object.getOwnPropertyDescriptor(Document.prototype, 'defaultView')?.get,
+                domRoot: Object.getOwnPropertyDescriptor(Document.prototype, 'documentElement')?.get,
+                domById: Document.prototype.getElementById, domCreateEvent: Document.prototype.createEvent,
+                domAttribute: Element.prototype.getAttribute, domAdd: EventTarget.prototype.addEventListener,
+                domDispatch: EventTarget.prototype.dispatchEvent, domInitEvent: Event.prototype.initEvent,
+                domEventType: Object.getOwnPropertyDescriptor(Event.prototype, 'type')?.get
+            };
+        } catch (_) { return {}; }
+    })();
+    const { domURL, domView, domRoot, domById, domCreateEvent, domAttribute, domAdd,
+        domDispatch, domInitEvent, domEventType } = nativeDOM;
+    function nativeTrustedEvent(event) {
+        try { domEventType.call(event); return event.isTrusted === true; }
+        catch (_) { return false; }
+    }
+    // For ordinary DOM gesture listeners, the browser's own isTrusted flag
+    // and popup permission remain decisive even across manager realm wrappers.
+    // Privileged GM writes always use the stricter native Event brand above.
+    function trustedGesture(event) { return event?.isTrusted === true; }
+    function addGestureListener(target, type, listener, options) {
+        try { if (typeof domAdd === 'function') { domAdd.call(target, type, listener, options); return; } }
+        catch (_) { /* Manager wrapper may not accept a cross-realm native method. */ }
+        target.addEventListener(type, listener, options);
+    }
+    function nativePopupDocument(popup, expectedURL) {
+        try {
+            const doc = popup.document;
+            if (domView.call(doc) !== popup || domURL.call(doc) !== expectedURL) return null;
+            return doc;
+        } catch (_) { return null; }
+    }
+    function nativeReady(doc) {
+        try { return domAttribute.call(domRoot.call(doc), 'data-sender-ready') === 'true'; }
+        catch (_) { return false; }
+    }
+    function nativeCacheAvailable() {
+        return [domURL, domView, domRoot, domById, domCreateEvent, domAttribute, domAdd,
+            domDispatch, domInitEvent, domEventType].every(fn => typeof fn === 'function');
+    }
     const AU_STATES = {
         'new south wales': 'NSW', nsw: 'NSW',
         victoria: 'VIC', vic: 'VIC',
@@ -124,8 +169,12 @@
         if ([...area.querySelectorAll('.address')].some(node => node.querySelector(FIELDS))) {
             throw new Error('Nested shipping address blocks detected. Double-click the intended individual address.');
         }
-        const fields = [...area.querySelectorAll(FIELDS)].map(node => node.textContent);
-        const phones = [...document.querySelectorAll('.phone.ship-itm ' + FIELDS)];
+        const fieldNodes = [...area.querySelectorAll(FIELDS)];
+        if (!visible(area) || !fieldNodes.length || !fieldNodes.every(visible)) {
+            throw new Error('The shipping address is not fully visible. Use eBay’s required shipping label when the address is hidden.');
+        }
+        const fields = fieldNodes.map(node => node.textContent);
+        const phones = [...document.querySelectorAll('.phone.ship-itm ' + FIELDS)].filter(visible);
         // With more than one address on screen, an unscoped phone can belong
         // to another recipient; omit it rather than guessing.
         const populatedAreas = [...document.querySelectorAll('.address')].filter(node => node.querySelector(FIELDS));
@@ -300,8 +349,8 @@ input[type=file] { max-width: 250px; }
                         <g font-family="Arial, Helvetica, sans-serif" font-weight="normal" fill="black">
                             <text x="3" y="15" font-size="12" font-weight="bold">Aviation Security and Dangerous Goods Declaration*</text>
                             <text x="3" y="60" font-size="12" font-weight="bold">Sign here:</text>
-                            <line x1="73" y1="61" x2="344" y2="61" stroke="black" stroke-width="1.3" stroke-dasharray="5 2.5"/>
-                            <g id="signing-hand-icon" transform="matrix(1 0 0 0.97 342 25.15)" fill="black" aria-hidden="true">
+                            <line x1="73" y1="61" x2="276.5" y2="61" stroke="black" stroke-width="1.3" stroke-dasharray="5 2.5"/>
+                            <g id="signing-hand-icon" transform="matrix(1 0 0 0.97 274.5 25.15)" fill="black" aria-hidden="true">
                                 <path d="M3 36.8 C4.2 33 6.3 29.1 10.9 25.4 L21.8 16.4
                                     L17.4 17.2 L8.4 24.9 Q5.3 27 4.1 24.6 Q3.4 22.5 6.3 19.1
                                     L12.1 12.4 Q14.5 10.1 19.7 8.5 L22.4 7 Q25.2 5.7 30.2 9
@@ -710,12 +759,9 @@ input[type=file] { max-width: 250px; }
     }
 
     function bindSettingsCache(popup, blobUrl) {
-        let doc;
-        try {
-            doc = popup.document;
-            if (doc.URL !== blobUrl || doc.documentElement?.dataset.senderReady !== 'true') return false;
-        } catch (_) { return false; }
-        const $ = id => doc.getElementById(id);
+        const doc = nativePopupDocument(popup, blobUrl);
+        if (!doc || !nativeReady(doc)) return false;
+        const $ = id => domById.call(doc, id);
         const remember = $('remember-settings'), clear = $('clear-settings'), status = $('sender-cache-status');
         const input = $('sender-input'), calibration = $('calibration-state');
         if (!remember || !clear || !status || !input || !calibration) return false;
@@ -759,11 +805,11 @@ input[type=file] { max-width: 250px; }
             return result;
         }
         const emit = (el, type = 'change') => {
-            const event = doc.createEvent('Event'); event.initEvent(type, true, false); el.dispatchEvent(event);
+            const event = domCreateEvent.call(doc, 'Event'); domInitEvent.call(event, type, true, false); domDispatch.call(el, event);
         };
         const trustedCurrent = event => {
-            if (!event.isTrusted || popup.closed) return false;
-            try { return popup.document === doc && doc.URL === blobUrl && doc.documentElement?.dataset.senderReady === 'true'; }
+            if (!nativeTrustedEvent(event) || popup.closed) return false;
+            try { return nativePopupDocument(popup, blobUrl) === doc && nativeReady(doc); }
             catch (_) { return false; }
         };
         let config = fresh();
@@ -783,7 +829,7 @@ input[type=file] { max-width: 250px; }
             else {
                 // Read legacy generic preferences only when the new manager
                 // record is absent. No writes to page-origin storage.
-                try { config = sanitize(JSON.parse(doc.defaultView.localStorage.getItem(LEGACY_LAYOUT_KEY) || '{}'), true); } catch (_) {}
+                try { config = sanitize(JSON.parse(domView.call(doc).localStorage.getItem(LEGACY_LAYOUT_KEY) || '{}'), true); } catch (_) {}
                 config.sender = normalizeSenderAddress(GM_getValue(SENDER_CACHE_KEY, '')) || '';
             }
         } catch (_) { cacheReadable = false; config = fresh(); }
@@ -815,7 +861,7 @@ input[type=file] { max-width: 250px; }
         function retireLegacy() {
             // Delete obsolete cache only after a trusted successful new write.
             GM_deleteValue(SENDER_CACHE_KEY);
-            try { doc.defaultView.localStorage.removeItem(LEGACY_LAYOUT_KEY); } catch (_) {}
+            try { domView.call(doc).localStorage.removeItem(LEGACY_LAYOUT_KEY); } catch (_) {}
         }
         function save(explicitEnable = false) {
             if (!config.remember || !remember.checked) return false;
@@ -860,7 +906,7 @@ input[type=file] { max-width: 250px; }
             'Remember settings is on. Changes save automatically; verify your own sender and display choices.' :
             'Remember settings is off. Changes are not saved.') :
             'Saved settings could not be read. Printing still works.';
-        remember.addEventListener('change', event => {
+        domAdd.call(remember, 'change', event => {
             if (!trustedCurrent(event)) return;
             if (!remember.checked) { forget(); return; }
             config.remember = true;
@@ -873,15 +919,15 @@ input[type=file] { max-width: 250px; }
             config.sender = sender;
             save(true);
         });
-        clear.addEventListener('click', event => { if (trustedCurrent(event)) forget(); });
+        domAdd.call(clear, 'click', event => { if (trustedCurrent(event)) forget(); });
         for (const id of Object.keys(flags)) {
-            $(id).addEventListener('change', event => {
+            domAdd.call($(id), 'change', event => {
                 if (!trustedCurrent(event) || $(id).disabled) return;
                 config.flags[id] = $(id).checked === true;
                 save();
             });
         }
-        input.addEventListener('input', event => {
+        domAdd.call(input, 'input', event => {
             if (!trustedCurrent(event)) return;
             const sender = normalizeSenderAddress(input.value);
             if (sender === null) { status.textContent = 'Invalid sender address; the previous valid cache is unchanged.'; return; }
@@ -889,7 +935,7 @@ input[type=file] { max-width: 250px; }
             save();
         });
         for (const id of ['paper', 'paper-width', 'paper-height', 'font-size', 'layout']) {
-            $(id).addEventListener('change', event => { if (trustedCurrent(event) && readLayout()) save(); });
+            domAdd.call($(id), 'change', event => { if (trustedCurrent(event) && readLayout()) save(); });
         }
         function deliberatePlacement(event) {
             if (!trustedCurrent(event) || !readLayout()) return;
@@ -904,25 +950,25 @@ input[type=file] { max-width: 250px; }
             // without turning its temporary adjustment into a saved origin.
             if (save()) applyCalibration();
         }
-        for (const id of ['position-x', 'position-y']) $(id).addEventListener('change', deliberatePlacement);
+        for (const id of ['position-x', 'position-y']) domAdd.call($(id), 'change', deliberatePlacement);
         // Native pointer events, never page-generated events, authorize drag
         // calibration. The preview's own pointermove updates the X/Y fields.
         let drag = null;
-        $('dragHandle').addEventListener('pointerdown', event => {
+        domAdd.call($('dragHandle'), 'pointerdown', event => {
             if (trustedCurrent(event) && event.button === 0) drag = { id: event.pointerId, moved: false };
         });
-        const w = doc.defaultView;
+        const w = domView.call(doc);
         if (w) {
-            w.addEventListener('pointermove', event => {
+            domAdd.call(w, 'pointermove', event => {
                 if (drag && trustedCurrent(event) && event.pointerId === drag.id) drag.moved = true;
             });
-            w.addEventListener('pointerup', event => {
+            domAdd.call(w, 'pointerup', event => {
                 if (!drag || !trustedCurrent(event) || event.pointerId !== drag.id) return;
                 const moved = drag.moved; drag = null;
                 if (moved) deliberatePlacement(event);
             });
-            w.addEventListener('pointercancel', () => { drag = null; });
-            w.addEventListener('blur', () => { drag = null; });
+            domAdd.call(w, 'pointercancel', () => { drag = null; });
+            domAdd.call(w, 'blur', () => { drag = null; });
         }
         return true;
     }
@@ -934,24 +980,62 @@ input[type=file] { max-width: 250px; }
             alert(error instanceof Error ? error.message : 'Unable to read shipping address.');
             return false;
         }
-        const blob = new Blob([createPrintHTML(copyMode, data)], { type: 'text/html;charset=utf-8' });
-        const url = URL.createObjectURL(blob);
-        let popup;
-        try { popup = window.open(url, '_blank', 'width=850,height=900'); }
-        catch (_) { popup = null; }
-        if (!popup) {
-            URL.revokeObjectURL(url);
-            alert('Print preview was blocked. Allow popups for this eBay page and try again.');
+        let url;
+        try {
+            const blob = new Blob([createPrintHTML(copyMode, data)], { type: 'text/html;charset=utf-8' });
+            url = URL.createObjectURL(blob);
+        } catch (_) {
+            alert('The print preview could not be prepared. Reload the eBay page and check the userscript.');
             return false;
         }
-        try { popup.opener = null; } catch (_) { /* Some browser policies already isolate popups. */ }
+        let popup = null;
+        // Both the open and navigation occur synchronously in the trusted
+        // originating gesture. Open a fresh blank window first to avoid
+        // browser-specific handling of Blob URLs passed directly to open().
+        // If native ownership validation is unavailable, select the original
+        // direct-Blob route before invoking open, without privileged recall.
+        // Never retry a denied/null/throwing call using another opener or API.
+        let blankRoute = false;
+        try { blankRoute = Boolean(domView.call(document)) && typeof domURL.call(document) === 'string'; }
+        catch (_) { /* Native ownership checks are inaccessible in this realm. */ }
+        try { popup = window.open(blankRoute ? 'about:blank' : url, '_blank', 'width=850,height=900'); }
+        catch (_) { /* Treat as refused; there may be no safe handle to close. */ }
+        if (!popup) {
+            URL.revokeObjectURL(url);
+            alert('Print preview could not open. Check this eBay site’s pop-up permission and the userscript manager, then try again.');
+            return false;
+        }
+        if (blankRoute) {
+            let ownedBlank = false;
+            try {
+                // Never navigate or close a returned handle that is not a new
+                // blank child of this page. Native DOM brands reject imitations.
+                if (popup === window || popup.closed ||
+                    !nativePopupDocument(popup, 'about:blank') || popup.location.href !== 'about:blank') throw new Error('Unexpected popup handle');
+                const parent = popup.opener;
+                if (parent !== window && parent?.document !== document) throw new Error('Unowned popup');
+                ownedBlank = true;
+                popup.opener = null;
+                if (popup.opener !== null) throw new Error('Cannot detach popup opener');
+                popup.location.replace(url);
+            } catch (_) {
+                if (ownedBlank) { try { popup.close(); } catch (_) {} }
+                URL.revokeObjectURL(url);
+                alert('The print window could not be prepared safely. Check this eBay site’s pop-up permission and the userscript manager.');
+                return false;
+            }
+        } else {
+            // Compatibility with the original direct Blob navigation, with
+            // no additional popup attempt or manager-cache access.
+            try { popup.opener = null; } catch (_) {}
+        }
         const cleanup = setInterval(() => {
             if (popup.closed) {
                 clearInterval(cleanup);
                 URL.revokeObjectURL(url);
             }
         }, 2000);
-        if (settingsCacheAvailable()) {
+        if (blankRoute && nativeCacheAvailable() && settingsCacheAvailable()) {
             let attempts = 0;
             // A Blob document navigates asynchronously. Keep this short-lived
             // polling separate from the existing Blob URL cleanup.
@@ -963,14 +1047,71 @@ input[type=file] { max-width: 250px; }
     }
 
     // Preserve normal single-click behavior. Only consume successful double clicks.
-    document.addEventListener('dblclick', event => {
-        if (!(event.target instanceof Element)) return;
-        const copyButton = event.target.closest(COPY_BUTTON);
-        const area = event.target.closest('.address');
+    addGestureListener(document, 'dblclick', event => {
+        if (!trustedGesture(event)) return;
+        // Do not depend on instanceof Element across a userscript sandbox.
+        const target = event.target?.nodeType === 1 ? event.target : event.target?.parentElement;
+        if (!target || typeof target.closest !== 'function' || target.closest('[data-ebay-web-assistant-print]')) return;
+        const copyButton = target.closest(COPY_BUTTON);
+        const area = target.closest('.address');
         if (!copyButton && !area) return;
         if (openPrintPopup(copyButton || area, Boolean(copyButton))) {
             event.preventDefault();
             event.stopPropagation();
         }
     }, true);
+
+    // An unobtrusive independent action also confirms the userscript loaded
+    // on a recognized page. Never replace the native Copy button or add
+    // controls when an address is hidden (e.g. a prepaid label workflow).
+    const printButtons = new Map();
+    function visible(element) {
+        try { return element.isConnected && element.getClientRects().length > 0 &&
+            !element.closest('[hidden], [aria-hidden="true"]') && !['hidden', 'collapse'].includes(getComputedStyle(element).visibility); } catch (_) { return false; }
+    }
+    function hasVisibleAddress() {
+        return [...document.querySelectorAll('.address')].some(area => {
+            const fields = [...area.querySelectorAll(FIELDS)];
+            return visible(area) && fields.length > 0 && fields.every(visible);
+        });
+    }
+    function refreshPrintButtons() {
+        const copies = new Set(hasVisibleAddress() ? [...document.querySelectorAll(COPY_BUTTON)].filter(copy =>
+            visible(copy) && !copy.disabled && copy.getAttribute('aria-disabled') !== 'true') : []);
+        for (const [copy, button] of printButtons) {
+            if (!copies.has(copy) || !button.isConnected || button.previousElementSibling !== copy) {
+                if (button.isConnected) button.remove();
+                printButtons.delete(copy);
+            }
+        }
+        for (const copy of copies) {
+            if (printButtons.has(copy)) continue;
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = 'Print preview';
+            button.title = 'eBay Web Assistant · Open a local print preview';
+            button.setAttribute('data-ebay-web-assistant-print', 'true');
+            button.style.cssText = 'font: inherit; margin-inline-start: 0.5em; padding: 0.15em 0.5em;';
+            addGestureListener(button, 'click', event => {
+                if (!trustedGesture(event) || event.detail > 1 || !visible(copy) || !hasVisibleAddress()) return;
+                event.stopPropagation();
+                if (openPrintPopup(copy, true)) event.preventDefault();
+            });
+            copy.insertAdjacentElement('afterend', button);
+            printButtons.set(copy, button);
+        }
+    }
+    try {
+        refreshPrintButtons();
+        if (typeof MutationObserver === 'function' && document.body) {
+            let pending = false;
+            const observer = new MutationObserver(() => {
+                if (pending) return;
+                pending = true;
+                setTimeout(() => { pending = false; try { refreshPrintButtons(); } catch (_) {} }, 100);
+            });
+            observer.observe(document.body, { childList: true, subtree: true,
+                attributes: true, attributeFilter: ['hidden', 'aria-hidden', 'disabled', 'aria-disabled', 'class', 'style'] });
+        }
+    } catch (_) { /* The original delegated double-click remains available. */ }
 })();

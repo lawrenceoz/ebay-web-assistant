@@ -18,6 +18,9 @@ The current candidate is an experimental source preview; it is not a stable rele
 - [x] Verify RC6 updated Chromium browser suite in clean CI ([passing CI run](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51822105069)).
 - [x] RC7 grouped toolbar, global identifier toggle, reference-aligned hand and unified automatic manager storage synthetic checks.
 - [x] Verify RC7 updated Chromium browser suite in clean CI ([passing CI run](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51824998760)).
+- [x] RC8 activation/button, hidden-address, ownership, trust and one-opening synthetic regression checks.
+- [ ] Verify RC8 updated Chromium browser suite in clean CI.
+- [ ] Retest reported Vivaldi no-response behavior in a real userscript manager (Chrome comparison).
 - [ ] Verify actual userscript-manager storage permissions/cache lifecycle.
 - [ ] Confirm carrier requirements before using the optional unsigned declaration; never present it as verified official approval.
 - [ ] Confirm actual eBay Australia selectors and physical-printer output with authorized testing.

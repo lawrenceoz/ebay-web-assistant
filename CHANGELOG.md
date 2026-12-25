@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.0-rc.8 — experimental preview candidate
+
+- Address a reported Vivaldi no-response issue with original idle timing, cross-realm trusted gesture target handling, and one separate Print preview action beside a recognized native Copy control. Preserve native single clicks and both original double-click orientations; no action for hidden addresses.
+- Open one fresh owned blank then synchronously navigate to the exact existing CSP-restricted Blob document. If native ownership accessors are unavailable, choose the original direct-Blob route without privileged recall before opening. Never retry blocked/throwing open calls. No new grants.
+- Harden native DOM/event validation around privileged settings; reject fake or unowned handles and synthetic write events.
+- Move the signing hand and dashed line end left by nine dash periods (67.5 SVG units); retain the exact body line breaks and blank unsigned signature.
+- Add synthetic and Chromium regressions for activation, hidden addresses, dynamic controls, one-window routing and privacy. 30 local tests passed; Chromium CI and actual Vivaldi validation remain pending.
+
 ## 1.4.0-rc.7 — experimental preview candidate
 
 - Align the SVG signing-hand silhouette placement to the supplied reference; retain the exact declaration line breaks and empty signature line.
