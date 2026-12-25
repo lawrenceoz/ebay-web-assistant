@@ -24,7 +24,7 @@ If a compatible Chromium executable is already installed, set `CHROMIUM_PATH` to
 ## Verified in candidate preparation
 
 - Node.js syntax check passed.
-- **RC5: 25/25 synthetic integration tests passed locally.** Syntax check passed; updated Chromium suite is pending. The hand silhouette was rendered locally with Inkscape and compared visually to the supplied reference; no physical printing or live integration was performed.
+- **RC5: 25/25 synthetic integration tests passed locally.** Syntax check and **all 21 updated Chromium synthetic-page tests passed** in [GitHub Actions run 51809983606](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51809983606) for commit `c09729f`, including print geometry and hand-vector bounds. The hand silhouette was rendered locally with Inkscape and compared visually to the supplied reference; no physical printing or live integration was performed.
 - **Previous RC4: 25/25 synthetic integration tests passed locally.**
 - **RC4: all 21 Chromium synthetic-page tests passed** in [GitHub Actions run 51808291066](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51808291066) for commit `b442dfe`, including mocked manager storage, exact placement reset, unsigned SVG fit in screen and print media, and browser PDF generation. The initial run found a declaration text overflow, which was corrected while strengthening the bounding-box checks.
 - No real eBay order and no printer were accessed; no real buyer or sender information was included.

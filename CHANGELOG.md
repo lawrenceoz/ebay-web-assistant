@@ -5,7 +5,7 @@
 - Print a separate From: label only for a visible, nonempty sender address. Do not add it to the input or remembered address; avoid duplicating an already entered prefix.
 - Move the independent sender block to fixed 10 mm top and left insets in both orientations. This offers space for print/cutting margins, subject to actual printer capabilities.
 - Replace the simple pen with a close hand-drawn SVG pictogram of a hand holding a pen, next to the empty dashed signature line. The supplied declaration wording remains unchanged; no remote or embedded raster is used and it remains unsigned, optional and not verified as an official form.
-- Extend synthetic and Chromium tests for conditional sender labeling, 10 mm print geometry and hand-vector bounds. Local synthetic checks passed; updated Chromium CI is pending.
+- Extend synthetic and Chromium tests for conditional sender labeling, 10 mm print geometry and hand-vector bounds. Synthetic and updated Chromium checks passed in [GitHub Actions](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51809983606).
 
 ## 1.4.0-rc.4 — experimental preview candidate
 
