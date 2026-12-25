@@ -37,5 +37,6 @@ The current candidate is an experimental source preview; it is not a stable rele
 Use fabricated fixtures and never submit real buyer data to the issue tracker.
 
 - [x] Verify RC11 image-fit and optional SVG pictogram browser regressions ([passing run](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51858975300)).
+- [ ] Check one actual-size scrap print against the carrier's postage, service, address and sorting zones using fabricated sender/logo content (include a wide-logo C6 sample if applicable).
 - [ ] Verify the sender-area local image remains inside safe bounds or is explicitly omitted with a warning; both orientations and narrow/custom envelopes, long sender, aviation declaration, replacement/removal and PDF.
 - [ ] Verify optional delivery/handling vector pictograms are distinct, printable, non-official and collapse with the entire row.
