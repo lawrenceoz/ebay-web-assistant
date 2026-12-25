@@ -1,0 +1,14 @@
+# Release checklist
+
+The current candidate is an experimental source preview; it is not a stable release.
+
+- [x] Remove remote branding/image requests; make local raster images opt-in.
+- [x] Add English installable source, documentation and synthetic tests.
+- [x] Pass Node.js syntax and synthetic entry/controller checks.
+- [ ] Verify CI, including real-browser automated tests with Chromium.
+- [ ] Confirm actual eBay Australia selectors and physical-printer output with authorized testing.
+- [ ] Recheck source, documentation and fixtures for private data or secrets.
+- [ ] Document supported browsers, userscript managers and paper sizes based on verified behavior.
+- [ ] Tag and publish a stable release with a verified install link after these checks.
+
+Use fabricated fixtures and never submit real buyer data to the issue tracker.

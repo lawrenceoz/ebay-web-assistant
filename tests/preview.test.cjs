@@ -1,0 +1,245 @@
+// All order and recipient values below are fabricated test fixtures.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const fs = require('node:fs');
+const { chromium } = require('playwright');
+
+const script = path.join(__dirname, '..', 'ebay-web-assistant.user.js');
+const fixtureUrl = 'https://www.ebay.com.au/mesh/ord/details?synthetic-fixture=1';
+const defaultFields = ['Example McName', 'PO BOX 000', 'Darwin', 'Northern Territory', '0800', 'Australia'];
+let browser;
+test.before(async () => {
+    browser = await chromium.launch({
+        headless: true,
+        ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}),
+        args: ['--no-sandbox']
+    });
+});
+test.after(async () => { if (browser) await browser.close(); });
+
+function html(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function fieldsMarkup(fields) {
+    return fields.map(text => '<span class="tooltip__host clickable">' + html(text) + '</span>').join('<br>');
+}
+async function fixture(t, { fields = defaultFields, second = null, phone = '0000 000 000' } = {}) {
+    const context = await browser.newContext({ viewport: { width: 1024, height: 900 } });
+    t.after(async () => context.close());
+    const unexpected = [];
+    await context.route('**/*', async route => {
+        if (route.request().url() !== fixtureUrl) {
+            unexpected.push(route.request().url());
+            await route.abort();
+            return;
+        }
+        await route.fulfill({
+            contentType: 'text/html',
+            body: '<!doctype html><title>Synthetic order fixture (not live eBay)</title><link rel="icon" href="data:,">' +
+                '<div class="address" id="primary">' + fieldsMarkup(fields) + '</div>' +
+                (second ? '<div class="address" id="secondary">' + fieldsMarkup(second) + '</div>' : '') +
+                (phone ? '<div class="phone ship-itm"><span class="tooltip__host clickable">' + html(phone) + '</span></div>' : '') +
+                '<button id="copy" aria-label="Copy address to clipboard."><span>Copy</span></button>' +
+                '<button id="unrelated">Unrelated</button>'
+        });
+    });
+    const page = await context.newPage();
+    await page.goto(fixtureUrl);
+    await page.addScriptTag({ path: script });
+    return { context, page, unexpected };
+}
+async function openPopup(page, trigger = '#copy span') {
+    const [popup] = await Promise.all([page.waitForEvent('popup'), page.locator(trigger).dblclick()]);
+    await popup.waitForLoadState('domcontentloaded');
+    await popup.locator('#page').waitFor();
+    await popup.waitForFunction(() => !!document.querySelector('#addresses').style.left);
+    return popup;
+}
+async function readInline(popup, field) {
+    return popup.locator('#addresses').evaluate((el, prop) => el.style[prop], field);
+}
+async function expectNearMm(actual, expected, tolerance = 0.2) {
+    assert.ok(Math.abs(Number.parseFloat(actual) - expected) <= tolerance, actual + ' is not near ' + expected + 'mm');
+}
+async function expectAlertWithoutPopup(page, trigger, contains) {
+    let message;
+    let opened = 0;
+    const register = () => opened++;
+    page.on('popup', register);
+    page.once('dialog', async dialog => { message = dialog.message(); await dialog.accept(); });
+    await page.locator(trigger).dblclick();
+    assert.match(message || '', contains);
+    assert.equal(opened, 0);
+    page.off('popup', register);
+}
+
+test('source contains no hard-coded remote image, actual requests, remote update or telemetry', () => {
+    const src = fs.readFileSync(script, 'utf8');
+    assert.doesNotMatch(src, /googleusercontent|https?:\/\/[^\s"']+\.(?:png|jpe?g|gif|webp)|@require|@downloadURL|@updateURL|\bfetch\s*\(|XMLHttpRequest|sendBeacon\s*\(/i);
+});
+test('copy-button double-click preserves default A4 offsets and case, single click remains native', async t => {
+    const { page, context, unexpected } = await fixture(t);
+    await page.evaluate(() => {
+        window.singleClicks = 0; window.unrelatedDouble = 0;
+        document.getElementById('copy').addEventListener('click', () => window.singleClicks++);
+        document.getElementById('unrelated').addEventListener('dblclick', () => window.unrelatedDouble++);
+    });
+    await page.locator('#copy span').click();
+    await page.locator('#unrelated').dblclick();
+    assert.equal(await page.evaluate(() => window.singleClicks), 1);
+    assert.equal(await page.evaluate(() => window.unrelatedDouble), 1);
+    assert.equal(context.pages().length, 1);
+    const popup = await openPopup(page);
+    assert.equal(context.pages().length, 2);
+    assert.equal(await popup.locator('.recipient').textContent(), 'To: Example McName');
+    assert.equal(await popup.locator('.street-line').allTextContents().then(a => a[0]), 'PO BOX 000');
+    assert.equal(await popup.locator('.locality').textContent(), 'Darwin, NT 0800');
+    assert.equal(await popup.locator('.phone-number').textContent(), '0000 000 000');
+    await expectNearMm(await readInline(popup, 'top'), 120);
+    await expectNearMm(await readInline(popup, 'left'), 26);
+    assert.equal(await readInline(popup, 'transform'), 'none');
+    assert.equal(await popup.locator('#local-image').getAttribute('src'), null);
+    assert.equal(await popup.evaluate(() => window.opener), null);
+    assert.deepEqual(unexpected, []);
+});
+test('address double-click rotates and retains the 70mm/26mm defaults, centering and reset', async t => {
+    const { page, unexpected } = await fixture(t);
+    const popup = await openPopup(page, '#primary span:first-child');
+    await expectNearMm(await readInline(popup, 'top'), 70);
+    await expectNearMm(await readInline(popup, 'left'), 26);
+    assert.equal(await readInline(popup, 'transform'), 'rotate(90deg)');
+    assert.equal(await popup.locator('#no-bend').isVisible(), true);
+    await popup.locator('.recipient').dblclick();
+    assert.notEqual(await readInline(popup, 'top'), '70mm');
+    await popup.locator('.recipient').dblclick();
+    await expectNearMm(await readInline(popup, 'top'), 70);
+    await popup.locator('.recipient').dblclick();
+    await popup.keyboard.press('Escape');
+    await expectNearMm(await readInline(popup, 'top'), 70);
+    await expectNearMm(await readInline(popup, 'left'), 26);
+    assert.deepEqual(unexpected, []);
+});
+test('valid optional company and explicit locality suffix, escaped text, no network or script injection', async t => {
+    const fields = ['Example <img src=x onerror=alert(1)>', 'Ebay: & Example', 'Unit 4 / 8 Sample Road, Exampleville', 'Exampleville', 'New South Wales', '2000', 'Australia'];
+    const { page, unexpected } = await fixture(t, { fields });
+    const popup = await openPopup(page);
+    assert.equal(await popup.locator('.recipient').textContent(), 'To: Example <img src=x onerror=alert(1)>');
+    assert.deepEqual(await popup.locator('.street-line').allTextContents(), ['Ebay: & Example', 'Unit 4 / 8 Sample Road']);
+    assert.equal(await popup.locator('.locality').textContent(), 'Exampleville, NSW 2000');
+    assert.equal(await popup.locator('img').count(), 1);
+    assert.deepEqual(unexpected, []);
+});
+test('five/six fields without country, preserve suffix ambiguity and omit absent phone', async t => {
+    const fields = ['Example Recipient', '4 Newtown', 'Town', 'NSW', '2000'];
+    const { page } = await fixture(t, { fields, phone: '' });
+    const popup = await openPopup(page);
+    assert.deepEqual(await popup.locator('.street-line').allTextContents(), ['4 Newtown']);
+    assert.equal(await popup.locator('.locality').textContent(), 'Town, NSW 2000');
+    assert.equal(await popup.locator('.phone-number').isVisible(), false);
+});
+test('foreign, missing or ambiguous address layout safely fails', async t => {
+    const first = await fixture(t, { fields: ['Example', '1 Sample Road', 'Sample City', 'California', '90210', 'United States'] });
+    await expectAlertWithoutPopup(first.page, '#copy', /Unable to validate/);
+    const second = await fixture(t, { fields: ['Example', '1 Sample Road', 'Sample City', 'NSW', '', 'Australia'] });
+    await expectAlertWithoutPopup(second.page, '#copy', /Unable to validate/);
+    const third = await fixture(t, { fields: ['Example', '1 Sample Road', 'Sample City', 'NSW'] });
+    await expectAlertWithoutPopup(third.page, '#copy', /incomplete/);
+});
+test('multiple address blocks refuse global copy but targeted block opens without unscoped phone', async t => {
+    const fields = ['Other Example', '123 Example Road', 'Exampleville', 'VIC', '3000', 'Australia'];
+    const { page } = await fixture(t, { second: fields });
+    await expectAlertWithoutPopup(page, '#copy', /single shipping address/);
+    const popup = await openPopup(page, '#secondary span:first-child');
+    assert.equal(await popup.locator('.recipient').textContent(), 'To: Other Example');
+    assert.equal(await popup.locator('.phone-number').isVisible(), false);
+});
+test('repeated address rows and nested populated address containers refuse to print', async t => {
+    const repeated = await fixture(t, { fields: ['Name A', 'Street A', 'Town A', 'NSW', '2000', 'Name B', 'Street B', 'Town B', 'VIC', '3000'] });
+    await expectAlertWithoutPopup(repeated.page, '#copy', /Multiple or ambiguous/);
+    const nested = await fixture(t, { second: ['Name B', 'Street B', 'Town B', 'VIC', '3000', 'Australia'] });
+    await nested.page.evaluate(() => document.getElementById('primary').append(document.getElementById('secondary')));
+    await expectAlertWithoutPopup(nested.page, '#primary > span:first-child', /Nested shipping address/);
+});
+test('pointer drag, Escape and right-click optional fields remain functional', async t => {
+    const { page } = await fixture(t);
+    const popup = await openPopup(page);
+    const handle = popup.locator('#dragHandle');
+    await handle.scrollIntoViewIfNeeded();
+    const box = await handle.boundingBox();
+    await popup.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await popup.mouse.down();
+    await popup.mouse.move(box.x + box.width / 2 + 41, box.y + box.height / 2 - 24);
+    await popup.mouse.up();
+    assert.ok(Number.parseFloat(await readInline(popup, 'left')) > 34);
+    assert.ok(Number.parseFloat(await readInline(popup, 'top')) < 118);
+    await popup.keyboard.press('Escape');
+    await expectNearMm(await readInline(popup, 'top'), 120);
+    await expectNearMm(await readInline(popup, 'left'), 26);
+    await popup.locator('.phone-number').click({ button: 'right' });
+    assert.equal(await popup.locator('.phone-number').isVisible(), false);
+    await popup.locator('.hideable').click({ button: 'right' });
+    assert.equal(await popup.locator('.hideable').isVisible(), false);
+});
+test('paper presets, custom bounds, save layout only, and print stylesheet', async t => {
+    const { page } = await fixture(t);
+    const popup = await openPopup(page);
+    await popup.locator('#paper').selectOption('DL');
+    assert.equal(await popup.locator('#page').evaluate(e => e.style.width), '220mm');
+    assert.equal(await popup.locator('#page').evaluate(e => e.style.height), '110mm');
+    assert.match(await popup.locator('#paper-rule').textContent(), /220mm 110mm/);
+    for (const [size, width, height] of [['C6', 162, 114], ['C5', 229, 162], ['US10', 241.3, 104.8]]) {
+        await popup.locator('#paper').selectOption(size);
+        assert.equal(await popup.locator('#page').evaluate(e => e.style.width), width + 'mm');
+        assert.equal(await popup.locator('#page').evaluate(e => e.style.height), height + 'mm');
+    }
+    await popup.locator('#paper').selectOption('custom');
+    await popup.locator('#paper-width').fill('240');
+    await popup.locator('#paper-height').fill('110');
+    await popup.locator('#font-size').fill('12');
+    await popup.locator('#save-settings').click();
+    assert.equal(await popup.locator('#page').evaluate(e => e.style.width), '240mm');
+    assert.equal(await popup.locator('#page').evaluate(e => e.style.height), '110mm');
+    const stored = await popup.evaluate(() => JSON.parse(localStorage.getItem('ebay-web-assistant:print-settings:v1')));
+    assert.deepEqual(stored, { paper: 'custom', width: 240, height: 110, font: 12 });
+    await popup.evaluate(() => { window.printCalls = 0; window.print = () => window.printCalls++; window.confirm = () => true; });
+    await popup.locator('#paper-width').fill('50');
+    await popup.locator('#print').click();
+    assert.equal(await popup.evaluate(() => window.printCalls), 0);
+    await popup.locator('#paper-width').fill('240');
+    await popup.locator('#print').click();
+    assert.equal(await popup.evaluate(() => window.printCalls), 1);
+    await popup.emulateMedia({ media: 'print' });
+    assert.equal(await popup.locator('.toolbar').isVisible(), false);
+    assert.equal(await popup.locator('#dragHandle').isVisible(), false);
+    await popup.close();
+    const again = await openPopup(page);
+    assert.equal(await again.locator('#paper').inputValue(), 'custom');
+    assert.equal(await again.locator('#font-size').inputValue(), '12');
+});
+test('local image is explicitly chosen, browser-only, removable and MIME restricted', async t => {
+    const { page, unexpected } = await fixture(t);
+    const popup = await openPopup(page);
+    assert.equal(await popup.locator('#local-image').isVisible(), false);
+    const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX1cAAAAASUVORK5CYII=', 'base64');
+    await popup.locator('#local-file').setInputFiles({ name: 'synthetic-pixel.png', mimeType: 'image/png', buffer: pixel });
+    await popup.locator('#local-image').waitFor({ state: 'visible' });
+    assert.match(await popup.locator('#local-image').getAttribute('src'), /^blob:/);
+    await popup.locator('#remove-image').click();
+    assert.equal(await popup.locator('#local-image').getAttribute('src'), null);
+    await popup.locator('#local-file').setInputFiles({ name: 'untrusted.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg/>') });
+    assert.match(await popup.locator('#status').textContent(), /Choose a PNG/);
+    assert.equal(await popup.locator('#local-image').getAttribute('src'), null);
+    assert.deepEqual(unexpected, []);
+});
+test('blocked popup reports failure and releases Blob URL', async t => {
+    const { page } = await fixture(t);
+    await page.evaluate(() => {
+        window.revocations = 0;
+        const revoke = URL.revokeObjectURL.bind(URL);
+        URL.revokeObjectURL = url => { window.revocations++; revoke(url); };
+        window.open = () => null;
+    });
+    await expectAlertWithoutPopup(page, '#copy', /blocked/);
+    assert.equal(await page.evaluate(() => window.revocations), 1);
+});
