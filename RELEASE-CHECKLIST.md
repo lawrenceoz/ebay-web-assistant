@@ -23,7 +23,7 @@ The current candidate is an experimental source preview; it is not a stable rele
 - [ ] Retest reported Vivaldi no-response behavior in a real userscript manager (Chrome comparison).
 - [x] RC9 about:blank DOM-only, native cache identities and original-parent Copy pairing synthetic checks.
 - [x] Verify all 29 RC9 Chromium browser cases in clean CI ([passing run](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51854141753)).
-- [ ] Retest permanent about:blank preview in a real Vivaldi workspace and verify the real adjacent buttons.
+- [ ] Retest permanent about:blank preview in a real Vivaldi workspace.
 - [x] RC10 native Copy tooltip/title association, hint idempotence, no added controls/layout and both prior double-click synthetic checks.
 - [x] Verify all 29 RC10 Chromium cases in clean CI ([passing run](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51856736198)).
 - [ ] Verify live eBay tooltip wording and actual copy/double-click workflow in Chrome/Vivaldi.
@@ -36,5 +36,6 @@ The current candidate is an experimental source preview; it is not a stable rele
 
 Use fabricated fixtures and never submit real buyer data to the issue tracker.
 
+- [x] Verify RC11 image-fit and optional SVG pictogram browser regressions ([passing run](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51858975300)).
 - [ ] Verify the sender-area local image remains inside safe bounds or is explicitly omitted with a warning; both orientations and narrow/custom envelopes, long sender, aviation declaration, replacement/removal and PDF.
 - [ ] Verify optional delivery/handling vector pictograms are distinct, printable, non-official and collapse with the entire row.

@@ -4,7 +4,7 @@
 
 - Place the optional local image in the top-left sender region, below the sender when enabled and nonempty, otherwise at the 10 mm safe inset. Preserve aspect ratio, limit size to available paper and recipient space, and warn/omit when fitting safely is impossible. Images remain temporary and independent of recipient orientation and declaration.
 - Add original high-contrast code-drawn parcel/location and careful-handling pictograms before selected delivery and handling text. Right-click continues to collapse the full optional row.
-- Extend synthetic entry-point and browser/PDF geometry tests without changing the native Copy tooltip, permanent about:blank preview or manager cache boundary.
+- Extend synthetic entry-point and browser/PDF geometry tests without changing the native Copy tooltip, permanent about:blank preview or manager cache boundary. All 32 synthetic integration and 30 Chromium tests passed in [GitHub Actions](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51858975300); physical printing remains unverified.
 
 ## 1.4.0-rc.10 — experimental preview candidate
 
