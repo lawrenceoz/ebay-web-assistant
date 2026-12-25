@@ -20,12 +20,16 @@ A lightweight userscript that turns a shipping address on an eBay Australia orde
 
 This is an independent project and is not affiliated with, endorsed by, or supported by eBay.
 
+## Supported orders
+
+Use the preview for eligible Australian orders where eBay already displays the delivery address in Order Details. When eBay requires its prepaid shipping label, the address can be hidden; use that label instead. The script uses only the visible address and does not buy postage, generate tracking, or bypass the required label workflow. See [eBay Australia's prepaid-label help](https://www.ebay.com.au/help/selling/shipping-items/setting-shipping-options/ship-with-ebay?id=5575).
+
 ## Install for evaluation
 
-1. Use a modern desktop Chromium-based browser (for example, Chrome or Edge) and an installed userscript manager such as Tampermonkey.
+1. Use a modern desktop Chromium-based browser (for example, Chrome or Edge) and an installed userscript manager such as Tampermonkey. If Tampermonkey requests permission to run userscripts, follow its [official permission instructions](https://www.tampermonkey.net/faq.php?q=Q209) for your browser. On recent Chrome versions, this may be the Allow User Scripts switch in extension settings.
 2. Open [ebay-web-assistant.user.js](./ebay-web-assistant.user.js), inspect the source, then create or update the script in your manager. Save and enable it. RC4 and later request the narrow userscript-manager storage grants needed to remember or clear your own sender address and print preferences; review them before updating.
 3. **Disable the old “Get Addresses and Print” script first.** The new name and namespace can make the userscript manager treat them as separate scripts; running both may open duplicate previews.
-4. On an order-details page at `https://www.ebay.com.au/mesh/ord/details*`, double-click the copy-address button or shipping-address area. Allow popups for that page if requested.
+4. On an order-details page at `https://www.ebay.com.au/mesh/ord/details*` with a visible shipping address, double-click the copy-address button or shipping-address area. Allow popups for that page if requested. If there is no preview, first confirm the address is visible and the script is enabled on that page.
 5. Review the recipient and layout. Use the **Print** button or the browser print command. Select the matching physical paper/envelope, turn off browser headers/footers, use actual-size/100% scaling where available, and account for printer-specific margins. Test on ordinary paper or scrap stock first.
 
 Ordinary single-click copying remains managed by eBay. Double-click handling does not modify the native button. A user can still use eBay's normal workflow if the preview cannot read an address.
