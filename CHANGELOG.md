@@ -6,7 +6,7 @@
 - Open one fresh owned blank then synchronously navigate to the exact existing CSP-restricted Blob document. If native ownership accessors are unavailable, choose the original direct-Blob route without privileged recall before opening. Never retry blocked/throwing open calls. No new grants.
 - Harden native DOM/event validation around privileged settings; reject fake or unowned handles and synthetic write events.
 - Move the signing hand and dashed line end left by nine dash periods (67.5 SVG units); retain the exact body line breaks and blank unsigned signature.
-- Add synthetic and Chromium regressions for activation, hidden addresses, dynamic controls, one-window routing and privacy. 30 local tests passed; Chromium CI and actual Vivaldi validation remain pending.
+- Add synthetic and Chromium regressions for activation, hidden addresses, dynamic controls, one-window routing and privacy. All 30 synthetic integration and 26 updated Chromium tests passed in [GitHub Actions](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51850246911); actual Vivaldi validation remains pending.
 
 ## 1.4.0-rc.7 — experimental preview candidate
 
