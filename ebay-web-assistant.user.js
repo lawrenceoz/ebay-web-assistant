@@ -279,21 +279,22 @@ input[type=file] { max-width: 250px; }
                 <div id="aviation-declaration" class="forsign" hidden>
                     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 391 146" role="img" aria-label="Unsigned aviation security and dangerous goods declaration">
                         <rect x="0" y="0" width="391" height="146" fill="white"/>
-                        <g font-family="Arial, Helvetica, sans-serif" fill="black">
-                            <text x="3" y="15" font-size="13" font-weight="bold">Aviation Security and Dangerous Goods Declaration*</text>
+                        <g font-family="Arial, Helvetica, sans-serif" font-weight="normal" fill="black">
+                            <text x="3" y="15" font-size="12" font-weight="bold">Aviation Security and Dangerous Goods Declaration*</text>
                             <text x="3" y="63" font-size="12" font-weight="bold">Sign here:</text>
                             <line x1="68" y1="64" x2="351" y2="64" stroke="black" stroke-width="1.3" stroke-dasharray="5 2.5"/>
                             <g stroke="black" stroke-width="1.4" fill="none" stroke-linejoin="round" transform="translate(357 45)">
                                 <path d="M3 16 L7 8 L20 0 L24 4 L11 17 L3 16 Z"/>
                                 <path d="M7 8 L11 17 M17 3 L21 7 M3 16 L1 20"/>
                             </g>
-                            <text x="3" y="82" font-size="10.4">
-                                <tspan x="3" y="82">*I, the sender, acknowledge that this article may be carried by air and will be</tspan>
-                                <tspan x="3" y="94">subject to aviation security and clearing procedures, and I declare that it does</tspan>
-                                <tspan x="3" y="106">not contain any dangerous or prohibited goods, explosive or incendiary devices.</tspan>
-                                <tspan x="3" y="118">A false declaration is a criminal offence.</tspan>
+                            <text x="3" y="78" font-size="10.4">
+                                <tspan x="3" y="78">*I, the sender, acknowledge that this article may be carried by air</tspan>
+                                <tspan x="3" y="90">and will be subject to aviation security and clearing procedures,</tspan>
+                                <tspan x="3" y="102">and I declare that it does not contain any dangerous or prohibited</tspan>
+                                <tspan x="3" y="114">goods, explosive or incendiary devices. A false declaration is</tspan>
+                                <tspan x="3" y="126">a criminal offence.</tspan>
                             </text>
-                            <text x="3" y="138" font-size="11.2" font-weight="bold">If this declaration is not signed this article cannot be carried by air</text>
+                            <text x="3" y="139" font-size="9.8" font-weight="bold">If this declaration is not signed this article cannot be carried by air</text>
                         </g>
                     </svg>
                 </div>

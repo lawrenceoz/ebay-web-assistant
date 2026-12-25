@@ -552,15 +552,37 @@ test('optional code-only unsigned aviation SVG prints with signature line, no re
     assert.match(declaration, /Sign here:/);
     assert.match(declaration, /\*I, the sender, acknowledge that this article may be carried by air and will be subject to aviation security and clearing procedures, and I declare that it does not contain any dangerous or prohibited goods, explosive or incendiary devices\. A false declaration is a criminal offence\./);
     assert.match(declaration, /If this declaration is not signed this article cannot be carried by air/);
-    const textFits = await popup.locator('#aviation-declaration svg text').evaluateAll(nodes => nodes.every(node => {
-        const box = node.getBBox();
-        return box.x >= 0 && box.y >= 0 && box.x + box.width <= 391 && box.y + box.height <= 146;
-    }));
-    assert.equal(textFits, true, 'declaration text should fit inside the drawing');
+    async function assertDeclarationTextFits() {
+        const geometry = await popup.locator('#aviation-declaration svg').evaluate(svg => {
+            const viewBox = svg.viewBox.baseVal;
+            const out = [...svg.querySelectorAll('text, tspan')].map(node => {
+                const box = node.getBBox(); // SVG user-space, independent of screen scaling/recipient rotation.
+                return {
+                    text: node.textContent.trim(), x: box.x, y: box.y,
+                    width: box.width, height: box.height,
+                    fontWeight: getComputedStyle(node).fontWeight,
+                };
+            });
+            return { bounds: { x: viewBox.x, y: viewBox.y, width: viewBox.width, height: viewBox.height }, out };
+        });
+        const { bounds, out } = geometry;
+        assert.equal(out.length, 9, 'check all four text elements and five body lines');
+        for (const box of out) {
+            assert.ok(box.width > 0 && box.height > 0 &&
+                box.x >= bounds.x && box.y >= bounds.y &&
+                box.x + box.width <= bounds.x + bounds.width &&
+                box.y + box.height <= bounds.y + bounds.height,
+                'Declaration text outside SVG viewBox: ' + JSON.stringify({ box, bounds }));
+        }
+        assert.equal(out.find(box => box.text.startsWith('*I, the sender')).fontWeight, '400',
+            'body copy must not inherit the bold recipient weight');
+    }
+    await assertDeclarationTextFits();
     await assertXY(popup, 30, 35);
     await popup.emulateMedia({ media: 'print' });
     assert.equal(await popup.locator('.toolbar').isVisible(), false);
     assert.equal(await popup.locator('#aviation-declaration').isVisible(), true);
+    await assertDeclarationTextFits();
     const pdf = await popup.pdf({ preferCSSPageSize: true, printBackground: true });
     assert.equal(pdf.subarray(0, 4).toString(), '%PDF'); assert.ok(pdf.length > 1000);
     await popup.emulateMedia({ media: 'screen' });
