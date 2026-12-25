@@ -5,7 +5,7 @@
 - Original A4 recipient offsets are again the default, with normal/rotated axis-centering followed by exact origin reset on the next double-click. Existing optional centered calibration remains selectable; explicit RC4 layout saves are versioned.
 - Add a separate sender/return address at the paper’s top left. Its checkbox is checked by default, but an empty value prints nothing. Plain multiline text can be remembered or cleared explicitly in userscript-manager storage, never eBay-origin local storage; sender/recipient overlap triggers a warning.
 - Add an optional unsigned code-drawn aviation declaration with the supplied generic wording, blank dashed signature line and generic pen symbol, no external image. It is off by default and requires carrier verification before truthful hand-signing. The local-image option remains available.
-- Add synthetic and browser cases for original positioning, migration, sender cache/privacy, unsigned declaration and print rendering. RC4 browser and real-extension checks remain pending.
+- Add synthetic and browser cases for original positioning, migration, sender cache/privacy, unsigned declaration and print rendering. RC4 synthetic browser checks passed in [GitHub Actions](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51808291066); real-extension checks remain pending.
 
 ## 1.4.0-rc.3 — experimental preview candidate
 

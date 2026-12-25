@@ -25,7 +25,7 @@ If a compatible Chromium executable is already installed, set `CHROMIUM_PATH` to
 
 - Node.js syntax check passed.
 - **RC4: 25/25 synthetic integration tests passed locally.**
-- RC4's updated 21-test Playwright suite is prepared; its JavaScript passes a syntax check. The local development environment lacks the Chromium executable, so RC4 browser rendering tests have not run locally.
+- **RC4: all 21 Chromium synthetic-page tests passed** in [GitHub Actions run 51808291066](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51808291066) for commit `b442dfe`, including mocked manager storage, exact placement reset, unsigned SVG fit in screen and print media, and browser PDF generation. The initial run found a declaration text overflow, which was corrected while strengthening the bounding-box checks.
 - No real eBay order and no printer were accessed; no real buyer or sender information was included.
 - **Previous RC3:** [GitHub Actions run 51803665517](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51803665517) passed for commit `f4fd846`, including all 17 Chromium synthetic-page browser tests and entire-row layout collapse. This is not an RC4 browser result. The earlier run exposed a synthetic fixture encoding issue; it was corrected with explicit UTF-8 without weakening Unicode/escaping assertions.
 - **Previous RC2:** [GitHub Actions run 51802170308](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51802170308) succeeded for commit `ad9286c`, including the syntax check, synthetic tests and updated Chromium synthetic-page suite.
