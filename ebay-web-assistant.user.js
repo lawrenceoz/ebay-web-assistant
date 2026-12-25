@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         eBay Web Assistant
 // @namespace    urn:ebay-web-assistant:lawrenceoz
-// @version      1.4.0-rc.9
+// @version      1.4.0-rc.10
 // @description  Local shipping-address print previews for eBay Australia.
 // @author       LawrenceOZ
 // @license      GPL-3.0-only
@@ -1139,7 +1139,7 @@ input[type=file] { max-width: 250px; }
         if (!trustedGesture(event)) return;
         // Do not depend on instanceof Element across a userscript sandbox.
         const target = event.target?.nodeType === 1 ? event.target : event.target?.parentElement;
-        if (!target || typeof target.closest !== 'function' || target.closest('[data-ebay-web-assistant-print]')) return;
+        if (!target || typeof target.closest !== 'function') return;
         const copyButton = target.closest(COPY_BUTTON);
         const area = target.closest('.address');
         if (!copyButton && !area) return;
@@ -1149,123 +1149,149 @@ input[type=file] { max-width: 250px; }
         }
     }, true);
 
-    // An unobtrusive independent action also confirms the userscript loaded
-    // on a recognized page. Never replace the native Copy button or add
-    // controls when an address is hidden (e.g. a prepaid label workflow).
-    const printButtons = new Map();
     function visible(element) {
         try { return element.isConnected && element.getClientRects().length > 0 &&
-            !element.closest('[hidden], [aria-hidden="true"]') && !['hidden', 'collapse'].includes(getComputedStyle(element).visibility); } catch (_) { return false; }
+            !element.closest('[hidden], [aria-hidden="true"]') && !['hidden', 'collapse'].includes(getComputedStyle(element).visibility); }
+        catch (_) { return false; }
     }
-    function hasVisibleAddress() {
-        return [...document.querySelectorAll('.address')].some(area => {
-            const fields = [...area.querySelectorAll(FIELDS)];
-            return visible(area) && fields.length > 0 && fields.every(visible);
-        });
+
+    // Keep the native Copy action, accessible name, placement and events.
+    // Augment only its existing, recognized associated tooltip/title.
+    const copyHint = /^Copy full address to clipboard\.?$/i;
+    const printHint = ' — Double-click to print envelope';
+    const tooltipSelector = '[role="tooltip"], .tooltip__overlay';
+    const titleEdits = new Map(), tooltipEdits = new Map();
+    const normalizedHint = value => String(value ?? '').trim().replace(/\s+/gu, ' ');
+    function recognizedHint(value) { return copyHint.test(normalizedHint(value)); }
+    function eligibleCopy(copy) {
+        if (!visible(copy) || copy.disabled || copy.getAttribute('aria-disabled') === 'true') return false;
+        const area = copy.closest('.address');
+        const areas = area ? [area] : [...document.querySelectorAll('.address')].filter(node => node.querySelector(FIELDS));
+        if (areas.length !== 1) return false;
+        const fields = [...areas[0].querySelectorAll(FIELDS)];
+        return visible(areas[0]) && fields.length > 0 && fields.every(visible) &&
+            ![...areas[0].querySelectorAll('.address')].some(node => node.querySelector(FIELDS));
     }
-    const pairStyles = { display: 'inline-flex', 'flex-wrap': 'nowrap', 'align-items': 'center',
-        'column-gap': '0.3em', 'white-space': 'nowrap', 'vertical-align': 'middle' };
-    function restoreParentStyle(item) {
-        if (!item.originalStyles) return;
-        const style = item.parent.style;
-        for (const [name, previous] of item.originalStyles) {
-            // Respect changes made by eBay while the action was present.
-            if (style.getPropertyValue(name) !== pairStyles[name] || style.getPropertyPriority(name)) continue;
-            if (previous.value) style.setProperty(name, previous.value, previous.priority);
-            else style.removeProperty(name);
+    function isTooltip(node) {
+        return node?.nodeType === 1 && (node.getAttribute('role') === 'tooltip' || node.closest('.tooltip__overlay') === node);
+    }
+    function associatedHints(copy) {
+        const hosts = new Set([copy]), tips = new Set();
+        const host = copy.closest('.tooltip__host');
+        if (host) hosts.add(host);
+        // eBay's local composite tooltip wrapper may contain the overlay.
+        // Detached/lazy overlays are found via the actual host's ARIA relation,
+        // never by a global search for the phrase elsewhere on the order page.
+        const wrapper = copy.closest('.tooltip');
+        const localWrapper = wrapper && wrapper.querySelectorAll(COPY_BUTTON).length === 1 ? wrapper : null;
+        if (localWrapper) hosts.add(localWrapper);
+        for (const node of hosts) {
+            const ids = (node.getAttribute('aria-describedby') || '').trim().split(/\s+/u).filter(Boolean);
+            for (const id of ids) {
+                const described = document.getElementById(id);
+                const tip = isTooltip(described) ? described : described?.closest?.(tooltipSelector) || described;
+                // An explicit native description relation is authoritative
+                // even if a page variant omits the recommended tooltip role.
+                if (tip?.nodeType === 1) tips.add(tip);
+            }
         }
-        item.originalStyles = null;
-    }
-    function removeBreak(item) {
-        if (item.breakNode?.isConnected) item.breakNode.remove();
-        item.breakNode = null;
-    }
-    function disposePrintPair(copy, item) {
-        if (item.button.isConnected) item.button.remove();
-        removeBreak(item);
-        restoreParentStyle(item);
-        printButtons.delete(copy);
-    }
-    function alignPrintPair(copy, item, reflow = false) {
-        const { parent, button } = item;
-        // If the site's existing wrapper contains only Copy and our action,
-        // style that isolated wrapper as a single non-wrapping pair. Never
-        // reparent the native Copy: React may remove it from its original parent.
-        const isolated = !['body', 'html'].includes(parent.tagName?.toLowerCase()) &&
-            !parent.classList?.contains('address') &&
-            [...parent.childNodes].every(node => node === copy || node === button || node === item.breakNode ||
-                (node.nodeType === 3 && !node.textContent.trim()));
-        if (isolated && !item.originalStyles) {
-            item.originalStyles = new Map(Object.keys(pairStyles).map(name => [name, {
-                value: parent.style.getPropertyValue(name), priority: parent.style.getPropertyPriority(name)
-            }]));
-            for (const [name, value] of Object.entries(pairStyles)) parent.style.setProperty(name, value);
-        } else if (!isolated) restoreParentStyle(item);
-        if (isolated) { removeBreak(item); return; }
-        if (reflow) { removeBreak(item); item.failedWidth = null; }
-        const a = copy.getBoundingClientRect(), b = button.getBoundingClientRect();
-        const sameRow = a.width && b.width && Math.abs((a.top + a.bottom) / 2 - (b.top + b.bottom) / 2) <= Math.max(2, Math.min(a.height, b.height) / 2);
-        if (sameRow) return;
-        // In a multi-child wrapping flex row, a zero-height break before Copy
-        // keeps both adjacent siblings on the same *next* row if they fit.
-        // Do not move native nodes or change unrelated controls' styles.
-        const style = getComputedStyle(parent);
-        const available = parent.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
-        const gap = parseFloat(style.columnGap) || 0;
-        if (item.breakNode || !['flex', 'inline-flex'].includes(style.display) ||
-            style.flexWrap === 'nowrap' || !String(style.flexDirection).startsWith('row') ||
-            !a.width || !b.width || a.width + b.width + gap + 4 > available || item.failedWidth === available) return;
-        const breaker = document.createElement('span');
-        breaker.setAttribute('aria-hidden', 'true');
-        breaker.setAttribute('data-ebay-web-assistant-break', 'true');
-        breaker.style.cssText = 'flex:0 0 100%; height:0; min-height:0; margin:0; padding:0; border:0; pointer-events:none;';
-        parent.insertBefore(breaker, copy);
-        item.breakNode = breaker;
-        const afterA = copy.getBoundingClientRect(), afterB = button.getBoundingClientRect();
-        if (Math.abs((afterA.top + afterA.bottom) / 2 - (afterB.top + afterB.bottom) / 2) > Math.max(2, Math.min(afterA.height, afterB.height) / 2)) {
-            // Too narrow or unusual page layout: no overlapping overlay.
-            removeBreak(item); item.failedWidth = available;
+        // Explicit host references take precedence. A composite wrapper is
+        // only a fallback when exactly one distinct local overlay exists.
+        if (!tips.size && localWrapper) {
+            const overlays = [...localWrapper.querySelectorAll(tooltipSelector)].filter(isTooltip);
+            const distinct = overlays.filter(node => !overlays.some(other => other !== node && other.contains(node)));
+            if (distinct.length === 1) tips.add(distinct[0]);
         }
+        return { hosts, tips };
     }
-    function refreshPrintButtons(reflow = false) {
-        const copies = new Set(hasVisibleAddress() ? [...document.querySelectorAll(COPY_BUTTON)].filter(copy =>
-            visible(copy) && !copy.disabled && copy.getAttribute('aria-disabled') !== 'true') : []);
-        for (const [copy, item] of printButtons) {
-            if (!copies.has(copy) || !item.button.isConnected || copy.parentNode !== item.parent ||
-                item.button.previousElementSibling !== copy) disposePrintPair(copy, item);
+    function finalTextNode(node) {
+        if (node.nodeType === 3) return node.textContent.trim() ? node : null;
+        for (const child of [...node.childNodes].reverse()) {
+            const text = finalTextNode(child);
+            if (text) return text;
         }
-        for (const copy of copies) {
-            if (printButtons.has(copy)) { alignPrintPair(copy, printButtons.get(copy), reflow); continue; }
-            if (!copy.parentNode) continue;
-            const parent = copy.parentNode, button = document.createElement('button');
-            button.type = 'button';
-            button.textContent = 'Print preview';
-            button.title = 'eBay Web Assistant · Open a local print preview';
-            button.setAttribute('data-ebay-web-assistant-print', 'true');
-            button.style.cssText = 'display:inline-block; flex:0 0 auto; margin-inline-start:0.25em; white-space:nowrap; font:inherit; font-size:0.82em; line-height:1.2; padding:0.15em 0.4em;';
-            addGestureListener(button, 'click', event => {
-                if (!trustedGesture(event) || event.detail > 1 || !visible(copy) || !hasVisibleAddress()) return;
-                event.stopPropagation();
-                if (openPrintPopup(copy, true)) event.preventDefault();
-            });
-            parent.insertBefore(button, copy.nextSibling);
-            const item = { parent, button, originalStyles: null, breakNode: null, failedWidth: null };
-            printButtons.set(copy, item);
-            alignPrintPair(copy, item);
+        return null;
+    }
+    function refreshCopyHints() {
+        const titles = new Map(), tooltips = new Map();
+        function associate(map, node, copy) {
+            if (map.has(node) && map.get(node) !== copy) map.set(node, null); // ambiguous: leave native
+            else map.set(node, copy);
+        }
+        for (const copy of document.querySelectorAll(COPY_BUTTON)) {
+            if (!eligibleCopy(copy)) continue;
+            const { hosts, tips } = associatedHints(copy);
+            for (const host of hosts) associate(titles, host, copy);
+            for (const tip of tips) associate(tooltips, tip, copy);
+        }
+        // Restore only changes still exactly ours. If eBay re-rendered a
+        // native title or text node, never overwrite its new content.
+        for (const [node, record] of titleEdits) {
+            const current = node.getAttribute('title');
+            if (titles.get(node) === record.copy && current === record.applied) continue;
+            if (current === record.applied) node.setAttribute('title', record.original);
+            titleEdits.delete(node);
+        }
+        for (const [node, record] of tooltipEdits) {
+            const current = node.textContent;
+            if (tooltips.get(record.tip) === record.copy && record.tip.contains(node) && current === record.applied &&
+                normalizedHint(record.tip.textContent) === record.expected) continue;
+            if (current === record.applied) node.textContent = record.original;
+            tooltipEdits.delete(node);
+        }
+        for (const [node, copy] of titles) {
+            if (!copy || titleEdits.has(node)) continue;
+            const original = node.getAttribute('title');
+            if (!recognizedHint(original)) continue; // never add a title where none exists
+            const applied = original + printHint;
+            node.setAttribute('title', applied);
+            titleEdits.set(node, { copy, original, applied });
+        }
+        for (const [tip, copy] of tooltips) {
+            if (!copy || !visible(tip) || !recognizedHint(tip.textContent)) continue;
+            const node = finalTextNode(tip);
+            if (!node || tooltipEdits.has(node) || !node.parentElement || !visible(node.parentElement)) continue;
+            const original = node.textContent, applied = original + printHint;
+            const expected = normalizedHint(tip.textContent) + printHint;
+            // Edit the existing literal text node; preserve all native markup,
+            // listeners, aria-labels and tooltip show/hide behavior.
+            node.textContent = applied;
+            tooltipEdits.set(node, { copy, tip, original, applied, expected });
         }
     }
     try {
-        refreshPrintButtons();
-        if (typeof window.addEventListener === 'function') window.addEventListener('resize', () => { try { refreshPrintButtons(true); } catch (_) {} });
+        refreshCopyHints();
+        let pending = false;
+        function scheduleHints() {
+            if (pending) return;
+            pending = true;
+            setTimeout(() => {
+                pending = false;
+                try { refreshCopyHints(); } catch (_) { /* Native tooltip remains usable. */ }
+            }, 30);
+        }
+        // Lazily rendered native tooltips may mount after hover/focus.
+        const copyInteraction = event => {
+            const target = event.target?.nodeType === 1 ? event.target : event.target?.parentElement;
+            if (target?.closest?.(COPY_BUTTON)) scheduleHints();
+        };
+        addGestureListener(document, 'pointerover', copyInteraction, true);
+        addGestureListener(document, 'focusin', copyInteraction, true);
         if (typeof MutationObserver === 'function' && document.body) {
-            let pending = false;
-            const observer = new MutationObserver(() => {
-                if (pending) return;
-                pending = true;
-                setTimeout(() => { pending = false; try { refreshPrintButtons(); } catch (_) {} }, 100);
+            const relevantSelector = COPY_BUTTON + ', .tooltip, ' + tooltipSelector + ', .address';
+            const relevantNode = (node, includeDescendants = false) => {
+                const element = node?.nodeType === 1 ? node : node?.parentElement;
+                if (!element) return false;
+                return !!(titleEdits.has(element) || [...tooltipEdits.values()].some(item => item.copy === element || item.tip === element || item.tip.contains(element)) ||
+                    element.closest?.(relevantSelector) || (includeDescendants && element.querySelector?.(relevantSelector)));
+            };
+            const observer = new MutationObserver(records => {
+                if (!records || records.some(record => relevantNode(record.target, record.type === 'attributes') ||
+                    [...(record.addedNodes || []), ...(record.removedNodes || [])].some(node => relevantNode(node, true)))) scheduleHints();
             });
-            observer.observe(document.body, { childList: true, subtree: true,
-                attributes: true, attributeFilter: ['hidden', 'aria-hidden', 'disabled', 'aria-disabled', 'class', 'style'] });
+            observer.observe(document.body, { childList: true, subtree: true, characterData: true,
+                attributes: true, attributeFilter: ['title', 'aria-label', 'aria-describedby', 'role', 'id', 'hidden',
+                    'aria-hidden', 'disabled', 'aria-disabled', 'class', 'style'] });
         }
     } catch (_) { /* The original delegated double-click remains available. */ }
 })();

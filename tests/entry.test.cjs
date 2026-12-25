@@ -52,6 +52,8 @@ class Node extends EventTarget {
         return node;
     }
     get firstChild() { return this.childNodes[0] || null; }
+    get parentElement() { return this.parentNode instanceof Element ? this.parentNode : null; }
+    contains(node) { return this === node || this.childNodes.some(child => child.contains(node)); }
     get nextSibling() { return this.parentNode?.childNodes[this.parentNode.childNodes.indexOf(this)+1] || null; }
     removeChild(node) { if(node.parentNode!==this)throw new Error('not original child'); node.remove(); return node; }
     get previousElementSibling() { return this.parentNode?.childNodes.slice(0, this.parentNode.childNodes.indexOf(this)).filter(n => n.nodeType === 1).at(-1) || null; }
@@ -73,6 +75,10 @@ class Element extends Node {
     get className() { return this.attributes.class || ''; }
     get parentElement() { return this.parentNode instanceof Element ? this.parentNode : null; }
     matchesSelector(selector) {
+        if (this.matches[selector] === this) return true;
+        if (selector.includes(', ')) return selector.split(', ').some(part => this.matchesSelector(part));
+        const valueAttr = /^\[([^=\]]+)="([^"]*)"\]$/.exec(selector);
+        if (valueAttr) return this.getAttribute(valueAttr[1]) === valueAttr[2];
         if (selector.startsWith('.')) return this.className.split(/\s+/).includes(selector.slice(1));
         const attr = /^\[([^=\]]+)\]$/.exec(selector);
         if (attr) return this.getAttribute(attr[1]) !== null;
@@ -177,7 +183,7 @@ function serialize(node) {
     if (['meta','input','img','br','hr'].includes(node.tagName)) return open;
     return open+escapeText(node._text)+node.childNodes.map(serialize).join('')+'</'+node.tagName+'>';
 }
-function syntheticEntry({ fields = defaultFields, second = null, phone = '0000 000 000', blocked = false, throwOnOpen = false, gmStore = null, saved, nativeDOMUnavailable = false, popupFailure = null, noCopy = false, hiddenAddress = false } = {}) {
+function syntheticEntry({ fields = defaultFields, second = null, phone = '0000 000 000', blocked = false, throwOnOpen = false, gmStore = null, saved, nativeDOMUnavailable = false, popupFailure = null, noCopy = false, hiddenAddress = false, copyTitle = null } = {}) {
     const document = new SyntheticDocument('https://www.ebay.com.au/mesh/ord/details?fixture=1'), first = document.createElement('div'), copy = document.createElement('button'), unrelated = document.createElement('button');
     document.lists = {}; document.querySelectorAll = selector => document.lists[selector] || [];
     const selector = '.tooltip__host.clickable', copySelector = 'button[aria-label="Copy address to clipboard."]';
@@ -188,7 +194,8 @@ function syntheticEntry({ fields = defaultFields, second = null, phone = '0000 0
     if(hiddenAddress) for(const area of areas)area.hidden=true;
     document.lists[copySelector]=noCopy?[]:[copy]; document.body.appendChild(copy);
     document.lists['.phone.ship-itm '+selector]=phone?[new Element({textContent:phone})]:[];
-    copy.matches[copySelector]=copy;
+    copy.matches[copySelector]=copy; copy.setAttribute('aria-label','Copy address to clipboard.');
+    if(copyTitle!==null)copy.setAttribute('title',copyTitle);
     const calls={alerts:[],created:[],revoked:[],opened:[],navigated:[],closed:0,observers:[],intervals:[],cleared:[],gm:[],print:0,confirm:0};
     const popup=new EventTarget();
     let legacyStored = saved ? (typeof saved==='string'?saved:JSON.stringify(saved)) : null;
@@ -439,44 +446,83 @@ test('trusted ordinary opener remains one owned blank; inaccessible native DOM f
     assert.equal(limited.calls.gm.length, 0);
     assert.match(limited.calls.alerts[0], /could not be prepared safely/);
 });
-test('compact Copy/Print action preserves original native parent, trusted click and React-like replacement', () => {
-    const entry = syntheticEntry();
-    const originalParent=entry.document.body, button=entry.copy.nextSibling;
-    assert.equal(entry.copy.parentNode,originalParent);
-    assert.equal(button.parentNode,originalParent);
-    assert.equal(button.textContent,'Print preview');
-    assert.equal(button.getAttribute('data-ebay-web-assistant-print'),'true');
+test('native Copy title and associated lazy tooltip gain one hint without layout or event changes', () => {
+    const original='Copy full address to clipboard', hint=original+' — Double-click to print envelope';
+    const entry=syntheticEntry({copyTitle:original});
+    const parent=entry.document.body;
+    assert.equal(entry.copy.parentNode,parent);
+    assert.equal(parent.childNodes.length,1); // no injected control, wrapper or break
+    assert.equal(entry.copy.getAttribute('title'),hint);
+    assert.equal(entry.copy.getAttribute('aria-label'),'Copy address to clipboard.');
+    assert.deepEqual(entry.copy.style,{});
+    const unrelated=entry.document.createElement('div');
+    unrelated.setAttribute('role','tooltip'); unrelated.appendChild(entry.document.createTextNode(original)); parent.appendChild(unrelated);
+    const portal=entry.document.createElement('div');
+    portal.setAttribute('role','tooltip'); portal.setAttribute('id','copy-tip');
+    const textContainer=entry.document.createElement('span'), originalNode=entry.document.createTextNode(original);
+    textContainer.appendChild(originalNode); portal.appendChild(textContainer); parent.appendChild(portal);
+    entry.copy.setAttribute('aria-describedby','copy-tip');
+    entry.calls.observers[0](); // lazily mounted tooltip
+    assert.equal(portal.textContent,hint);
+    assert.equal(portal.firstChild,textContainer); assert.equal(textContainer.firstChild,originalNode);
+    assert.equal(unrelated.textContent,original);
+    assert.equal(parent.childNodes.length,3);
+    entry.calls.observers[0](); entry.document.fire('pointerover',event(entry.copy,{isTrusted:true}));
+    entry.document.fire('focusin',event(entry.copy,{isTrusted:true}));
+    assert.equal(portal.textContent,hint); assert.equal(entry.calls.opened.length,0);
+    originalNode.textContent=original; entry.calls.observers[0](); // native text rerender
+    assert.equal(portal.textContent,hint);
+    const nativeExtra=entry.document.createTextNode(' — native confirmation');
+    portal.appendChild(nativeExtra); entry.calls.observers[0]();
+    assert.equal(portal.textContent,original+' — native confirmation');
+    nativeExtra.remove(); entry.calls.observers[0](); assert.equal(portal.textContent,hint);
+
+    portal.hidden=true; entry.calls.observers[0](); assert.equal(portal.textContent,hint);
+    entry.first.hidden=true; entry.calls.observers[0]();
+    assert.equal(portal.textContent,original); assert.equal(entry.copy.getAttribute('title'),original);
+    assert.equal(entry.click().prevented,false); assert.equal(entry.calls.opened.length,0);
+    assert.match(entry.calls.alerts[0],/not fully visible/);
+    entry.first.hidden=false; portal.hidden=false; entry.calls.observers[0]();
+    assert.equal(portal.textContent,hint); assert.equal(entry.copy.getAttribute('title'),hint);
     let nativeCopies=0; entry.copy.addEventListener('click',()=>nativeCopies++);
     entry.copy.fire('click',event(entry.copy,{isTrusted:true})); assert.equal(nativeCopies,1); assert.equal(entry.calls.opened.length,0);
-    button.fire('click',event(button,{isTrusted:false})); assert.equal(entry.calls.opened.length,0);
-    button.fire('click',event(button,{isTrusted:true,detail:1})); assert.equal(entry.calls.opened.length,1);
-    button.fire('click',event(button,{isTrusted:true,detail:2})); assert.equal(entry.calls.opened.length,1);
-    button.matches['.address']=entry.first;
-    assert.equal(entry.click(button).prevented,false); assert.equal(entry.calls.opened.length,1);
-    entry.calls.observers[0](); assert.equal(entry.copy.parentNode,originalParent); assert.equal(entry.copy.nextSibling,button);
+    assert.equal(entry.click().prevented,true); assert.equal(entry.calls.opened.length,1);
+    // Direct native-parent replacement never requires moving Copy.
     const replacement=entry.document.createElement('button');
-    // A React-like direct-child removal using the original parent succeeds.
-    originalParent.insertBefore(replacement,entry.copy); originalParent.removeChild(entry.copy);
-    entry.document.lists[entry.copySelector]=[replacement];
-    entry.calls.observers[0]();
-    assert.equal(button.isConnected,false);
-    const nextButton=replacement.nextSibling;
-    assert.equal(replacement.parentNode,originalParent); assert.equal(nextButton.parentNode,originalParent);
-    assert.equal(nextButton.textContent,'Print preview');
-    entry.first.hidden=true;
-    nextButton.fire('click',event(nextButton,{isTrusted:true,detail:1}));
-    assert.equal(entry.calls.opened.length,1);
-    entry.calls.observers[0](); assert.equal(nextButton.isConnected,false);
-    assert.equal(replacement.parentNode,originalParent);
-    const hidden=syntheticEntry({hiddenAddress:true});
-    assert.equal(hidden.copy.nextSibling,null);
-    assert.equal(hidden.click().prevented,false); assert.equal(hidden.calls.opened.length,0);
-    assert.match(hidden.calls.alerts[0],/not fully visible/);
-    const partial=syntheticEntry(); const partialAction=partial.copy.nextSibling;
-    partial.first.lists['.tooltip__host.clickable'][1].hidden=true;
-    partial.calls.observers[0](); assert.equal(partialAction.isConnected,false);
+    replacement.setAttribute('title',original); replacement.setAttribute('aria-label','Copy address to clipboard.');
+    replacement.matches[entry.copySelector]=replacement;
+    parent.insertBefore(replacement,entry.copy); parent.removeChild(entry.copy);
+    entry.document.lists[entry.copySelector]=[replacement]; entry.calls.observers[0]();
+    assert.equal(portal.textContent,original); assert.equal(entry.copy.getAttribute('title'),original);
+    assert.equal(replacement.getAttribute('title'),hint); assert.equal(replacement.parentNode,parent);
+    assert.equal(parent.childNodes.length,3);
+    const partial=syntheticEntry({copyTitle:original});
+    partial.first.lists['.tooltip__host.clickable'][1].hidden=true; partial.calls.observers[0]();
+    assert.equal(partial.copy.getAttribute('title'),original);
     assert.equal(partial.click().prevented,false); assert.equal(partial.calls.opened.length,0);
-    const absent=syntheticEntry({noCopy:true}); assert.equal(absent.copy.nextSibling,null);
+    const absent=syntheticEntry({noCopy:true,copyTitle:original}); assert.equal(absent.copy.getAttribute('title'),original);
+});
+test('unique local eBay tooltip wrapper is augmented; unlinked/ambiguous tooltips stay native', () => {
+    const original='Copy full address to clipboard', hint=original+' — Double-click to print envelope';
+    const entry=syntheticEntry(); assert.equal(entry.copy.getAttribute('title'),null);
+    const wrapper=entry.document.createElement('span'); wrapper.setAttribute('class','tooltip');
+    entry.document.body.insertBefore(wrapper,entry.copy); wrapper.appendChild(entry.copy);
+    const tip=entry.document.createElement('div'); tip.setAttribute('class','tooltip__overlay');
+    tip.appendChild(entry.document.createTextNode(original)); wrapper.appendChild(tip);
+    entry.calls.observers[0](); assert.equal(tip.textContent,hint);
+    const secondaryTip=entry.document.createElement('div');secondaryTip.setAttribute('role','tooltip');
+    secondaryTip.appendChild(entry.document.createTextNode(original));wrapper.appendChild(secondaryTip);
+    entry.calls.observers[0]();
+    assert.equal(tip.textContent,original);assert.equal(secondaryTip.textContent,original);
+    tip.setAttribute('id','specific-copy-tooltip');entry.copy.setAttribute('aria-describedby','specific-copy-tooltip');
+    entry.calls.observers[0]();assert.equal(tip.textContent,hint);assert.equal(secondaryTip.textContent,original);
+    entry.copy.removeAttribute('aria-describedby');secondaryTip.remove();
+    entry.calls.observers[0]();assert.equal(tip.textContent,hint);
+    const other=entry.document.createElement('button'); other.matches[entry.copySelector]=other;
+    wrapper.appendChild(other); entry.document.lists[entry.copySelector]=[entry.copy,other]; entry.calls.observers[0]();
+    assert.equal(tip.textContent,original);
+    assert.equal(entry.copy.getAttribute('title'),null);
+    assert.equal(wrapper.childNodes.length,3);
 });
 test('unowned and inaccessible handles are never navigated or closed; owned failure cleans up', () => {
     for (const popupFailure of ['closed','wrong-document','inaccessible','unowned','same-window','fake-handle','detach','styles']) {
