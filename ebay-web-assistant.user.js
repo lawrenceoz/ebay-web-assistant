@@ -380,18 +380,25 @@ input[type=file] { max-width: 250px; }
                             ["rect", {"x": "0", "y": "0", "width": "391", "height": "146", "fill": "white"}, []],
                             ["g", {"font-family": "Arial, Helvetica, sans-serif", "font-weight": "normal", "fill": "black"}, [
                                 ["text", {"x": "3", "y": "15", "font-size": "12", "font-weight": "bold"}, ["Aviation Security and Dangerous Goods Declaration*"]],
+                                "\n",
                                 ["text", {"x": "3", "y": "60", "font-size": "12", "font-weight": "bold"}, ["Sign here:"]],
+                                "\n",
                                 ["line", {"x1": "73", "y1": "61", "x2": "276.5", "y2": "61", "stroke": "black", "stroke-width": "1.3", "stroke-dasharray": "5 2.5"}, []],
                                 ["g", {"id": "signing-hand-icon", "transform": "matrix(1 0 0 0.97 274.5 25.15)", "fill": "black", "aria-hidden": "true"}, [
                                     ["path", {"d": "M3 36.8 C4.2 33 6.3 29.1 10.9 25.4 L21.8 16.4\n                                    L17.4 17.2 L8.4 24.9 Q5.3 27 4.1 24.6 Q3.4 22.5 6.3 19.1\n                                    L12.1 12.4 Q14.5 10.1 19.7 8.5 L22.4 7 Q25.2 5.7 30.2 9\n                                    L35.6 5 Q38.4 2.7 40.3 6.3 Q42 9.1 37.8 11.6 L36.5 12.9\n                                    Q38.5 15 43.2 15 L46 15 Q49 15 49 18 L49 26.4\n                                    Q49 28.8 45.2 29.2 Q41.4 30.3 38.2 32 Q35.2 33.5 32.4 33.5\n                                    L17.2 33.5 Q13.1 33.5 13.4 30.6 Q13.7 27.5 17.9 27.1 L23.7 27.1\n                                    Q29.2 27 29.9 22.9 L30.1 19 L23.2 24.9 Q22 25.8 18.1 25.8\n                                    Q13.7 25.9 12 28.8 Q10.7 31 11.8 33.2 Q12.8 34.8 8.9 35.8\n                                    L3.9 37.2 Q2.9 37.5 3 36.8 Z"}, []]
                                 ]],
                                 ["text", {"x": "3", "y": "78", "font-size": "11.6"}, [
                                     ["tspan", {"x": "3", "y": "78"}, ["*I, the sender, acknowledge that this article may be carried"]],
+                                    "\n",
                                     ["tspan", {"x": "3", "y": "90"}, ["by air and will be subject to aviation security and clearing"]],
+                                    "\n",
                                     ["tspan", {"x": "3", "y": "102"}, ["procedures, and I declare that it does not contain any"]],
+                                    "\n",
                                     ["tspan", {"x": "3", "y": "114"}, ["dangerous or prohibited goods, explosive or incendiary"]],
+                                    "\n",
                                     ["tspan", {"x": "3", "y": "126"}, ["devices. A false declaration is a criminal offence."]]
                                 ]],
+                                "\n",
                                 ["text", {"x": "3", "y": "139", "font-size": "9.8", "font-weight": "bold"}, ["If this declaration is not signed this article cannot be carried by air"]]
                             ]]
                         ]]

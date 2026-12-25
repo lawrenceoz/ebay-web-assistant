@@ -932,6 +932,7 @@ test('optional code-only unsigned aviation SVG prints with signature line, no re
     assert.equal(await popup.locator('#aviation-declaration svg').getAttribute('viewBox'), '0 0 391 146');
     assert.equal(await popup.locator('#aviation-declaration line').getAttribute('stroke-dasharray'), '5 2.5');
     const declaration = (await popup.locator('#aviation-declaration svg').textContent()).replace(/\s+/g, ' ').trim();
+    assert.equal(declaration, 'Aviation Security and Dangerous Goods Declaration* Sign here: *I, the sender, acknowledge that this article may be carried by air and will be subject to aviation security and clearing procedures, and I declare that it does not contain any dangerous or prohibited goods, explosive or incendiary devices. A false declaration is a criminal offence. If this declaration is not signed this article cannot be carried by air');
     assert.match(declaration, /Aviation Security and Dangerous Goods Declaration\*/);
     assert.match(declaration, /Sign here:/);
     assert.match(declaration, /\*I, the sender, acknowledge that this article may be carried by air and will be subject to aviation security and clearing procedures, and I declare that it does not contain any dangerous or prohibited goods, explosive or incendiary devices\. A false declaration is a criminal offence\./);

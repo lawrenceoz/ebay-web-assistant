@@ -869,6 +869,8 @@ test('trusted drag calibrates only the current orientation and malformed manager
 test('unsigned code-only aviation declaration is opt-in and removable without network or placement drift', async () => {
     const entry = syntheticEntry(); entry.click(entry.first); const html = await entry.html();
     assert.match(html, /viewBox="0 0 391 146"/);
+    // Assert the actual native DOM text, not just serialized tags with inserted spaces.
+    assert.equal(entry.popup.document.getElementById('aviation-declaration').textContent.replace(/\s+/g, ' ').trim(), 'Aviation Security and Dangerous Goods Declaration* Sign here: *I, the sender, acknowledge that this article may be carried by air and will be subject to aviation security and clearing procedures, and I declare that it does not contain any dangerous or prohibited goods, explosive or incendiary devices. A false declaration is a criminal offence. If this declaration is not signed this article cannot be carried by air');
     assert.match(html, /Aviation Security and Dangerous Goods Declaration\*/);
     assert.match(html, /<text[^>]*>Sign here:<\/text>/);
     assert.match(html, /stroke-dasharray="5 2.5"/);
