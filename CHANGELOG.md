@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0-rc.6 — experimental preview candidate
+
+- Match the exact five body-text line breaks of the supplied unsigned declaration while keeping the code-drawn hand, empty signature line, full wording and print geometry.
+- Add an unchecked Recipient country on this print control. It reveals Australia on a separate line after the locality for a validated Australian address (explicit Australia/AU, or omitted country in the supported Australian state/postcode format). Foreign or ambiguous addresses remain unsupported. Unchecking or right-click removes the entire row; no recipient country or selection is saved.
+- Add synthetic and browser regressions for exact declaration lines, country parsing, default-off print behavior, row collapse, placement and privacy. Local synthetic checks passed; browser CI is pending.
+
 ## 1.4.0-rc.5 — experimental preview candidate
 
 - Print a separate From: label only for a visible, nonempty sender address. Do not add it to the input or remembered address; avoid duplicating an already entered prefix.

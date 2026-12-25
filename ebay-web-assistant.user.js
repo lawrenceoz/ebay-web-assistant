@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         eBay Web Assistant
 // @namespace    urn:ebay-web-assistant:lawrenceoz
-// @version      1.4.0-rc.5
+// @version      1.4.0-rc.6
 // @description  Local shipping-address print previews for eBay Australia.
 // @author       LawrenceOZ
 // @license      GPL-3.0-only
@@ -104,7 +104,10 @@
         if (!addressLines.some(line => !/^ebay\s*:\s*$/iu.test(line))) throw new Error('Street address is incomplete.');
         addressLines[addressLines.length - 1] = dedupeLocality(addressLines.at(-1), suburb);
         if (!addressLines.at(-1)) throw new Error('Street address is incomplete.');
-        return { recipient, identifiers, addressLines, suburb, state, postcode, phone: clean(phoneNumber) };
+        // Only after the existing AU tail validation succeeds: an explicit AU/Australia
+        // is normalized; absent country is inferred from the validated AU order format.
+        // Unrecognized country tails fail validation above, never relabeled Australia.
+        return { recipient, identifiers, addressLines, suburb, state, postcode, country: 'Australia', phone: clean(phoneNumber) };
     }
 
     function getAddressData(source) {
@@ -166,7 +169,7 @@ input[type=file] { max-width: 250px; }
     font-family: Arial, Helvetica, sans-serif; font-size: 16pt; font-weight: bold; color: #111; line-height: 1.5;
     user-select: text; transform-origin: center center; overflow-wrap: anywhere; }
 #addresses .street-line, #addresses .phone-number, #addresses .ebay-identifier { padding-left: 1em; }
-#addresses .locality { padding-left: 1em; }
+#addresses .locality, #addresses .country-line { padding-left: 1em; }
 #addresses .hideable { font-size: 12pt; }
 #handling-label { font-size: 22pt; color: #333; margin: 0 0 0.6em; font-weight: bold; }
 #delivery-note { font-size: 12pt; margin-bottom: 0.35em; }
@@ -230,6 +233,9 @@ input[type=file] { max-width: 250px; }
             </label>
             <button id="save-sender" class="action" type="button" disabled>Remember sender address</button>
             <button id="clear-sender" class="action" type="button" disabled>Clear saved sender</button>
+            <label class="control" for="show-country">Recipient country on this print
+                <input id="show-country" type="checkbox">
+            </label>
             <label class="control" for="show-phone">Phone on this print
                 <input id="show-phone" type="checkbox" ${data.phone ? '' : 'disabled'}>
             </label>
@@ -260,7 +266,7 @@ input[type=file] { max-width: 250px; }
             <button id="reset-position" class="action" type="button">Reset position</button>
             <button id="print" class="action" type="button">Print</button>
         </div>
-        <p class="help">Original uses the original recipient offsets; double-click to center on the normal/rotated axis, then double-click again to restore; Esc resets. X/Y measure the visible recipient block. The optional sender includes a From: label and starts 10 mm from the top and left; only remember your own sender address on a trusted browser and verify recalled text is current. Phone, note, handling label, declaration and image start off for every print. Verify carrier requirements before using the unsigned aviation declaration, and sign it yourself only when truthful. Right-click an optional printed item to hide it. Save layout stores generic geometry only. Confirm the preview and printer margins before printing.</p>
+        <p class="help">Original uses the original recipient offsets; double-click to center on the normal/rotated axis, then double-click again to restore; Esc resets. X/Y measure the visible recipient block. The optional sender includes a From: label and starts 10 mm from the top and left; only remember your own sender address on a trusted browser and verify recalled text is current. Country, phone, note, handling label, declaration and image start off for every print. Verify carrier requirements before using the unsigned aviation declaration, and sign it yourself only when truthful. Right-click an optional printed item to hide it. Save layout stores generic geometry only. Confirm the preview and printer margins before printing.</p>
         <p id="sender-cache-status" role="status" aria-live="polite">Sender recall requires userscript-manager storage. The preview works without caching if it is unavailable.</p>
         <p id="status" role="status" aria-live="polite"></p>
     </section>
@@ -276,6 +282,7 @@ input[type=file] { max-width: 250px; }
                 ${identifierLines}
                 ${streetLines}
                 <div class="locality">${escapeHTML(data.suburb)}, ${escapeHTML(data.state)} ${escapeHTML(data.postcode)}</div>
+                <div id="recipient-country" class="country-line" hidden>${escapeHTML(data.country)}</div>
                 <div id="aviation-declaration" class="forsign" hidden>
                     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 391 146" role="img" aria-label="Unsigned aviation security and dangerous goods declaration">
                         <rect x="0" y="0" width="391" height="146" fill="white"/>
@@ -295,12 +302,12 @@ input[type=file] { max-width: 250px; }
                                     Q13.7 25.9 12 28.8 Q10.7 31 11.8 33.2 Q12.8 34.8 8.9 35.8
                                     L3.9 37.2 Q2.9 37.5 3 36.8 Z"/>
                             </g>
-                            <text x="3" y="78" font-size="10.4">
-                                <tspan x="3" y="78">*I, the sender, acknowledge that this article may be carried by air</tspan>
-                                <tspan x="3" y="90">and will be subject to aviation security and clearing procedures,</tspan>
-                                <tspan x="3" y="102">and I declare that it does not contain any dangerous or prohibited</tspan>
-                                <tspan x="3" y="114">goods, explosive or incendiary devices. A false declaration is</tspan>
-                                <tspan x="3" y="126">a criminal offence.</tspan>
+                            <text x="3" y="78" font-size="11.6">
+                                <tspan x="3" y="78">*I, the sender, acknowledge that this article may be carried</tspan>
+                                <tspan x="3" y="90">by air and will be subject to aviation security and clearing</tspan>
+                                <tspan x="3" y="102">procedures, and I declare that it does not contain any</tspan>
+                                <tspan x="3" y="114">dangerous or prohibited goods, explosive or incendiary</tspan>
+                                <tspan x="3" y="126">devices. A false declaration is a criminal offence.</tspan>
                             </text>
                             <text x="3" y="139" font-size="9.8" font-weight="bold">If this declaration is not signed this article cannot be carried by air</text>
                         </g>
@@ -546,6 +553,11 @@ input[type=file] { max-width: 250px; }
                 target.hidden = !wording;
             });
         }
+        function applyCountry() {
+            preservePlacement(() => {
+                $('recipient-country').hidden = !$('show-country').checked;
+            });
+        }
         function applyPhone() {
             preservePlacement(() => {
                 $('phone-number').hidden = $('show-phone').disabled || !$('show-phone').checked;
@@ -577,6 +589,7 @@ input[type=file] { max-width: 250px; }
 
         $('delivery-template').addEventListener('change', () => applyTemplate('delivery-template', 'delivery-note', deliveryTemplates));
         $('handling-template').addEventListener('change', () => applyTemplate('handling-template', 'handling-label', handlingTemplates));
+        $('show-country').addEventListener('change', applyCountry);
         $('show-phone').addEventListener('change', applyPhone);
 
         function removeImage() {
@@ -657,7 +670,7 @@ input[type=file] { max-width: 250px; }
         });
         block.addEventListener('contextmenu', event => {
             if (!(event.target instanceof Element)) return;
-            const optional = event.target.closest('.phone-number, .hideable, .forsign, .ebay-identifier');
+            const optional = event.target.closest('.phone-number, .hideable, .forsign, .ebay-identifier, .country-line');
             if (!optional) return;
             event.preventDefault();
             if (optional.id === 'local-image') removeImage();
@@ -670,6 +683,9 @@ input[type=file] { max-width: 250px; }
             } else if (optional.id === 'handling-label') {
                 $('handling-template').value = 'none';
                 applyTemplate('handling-template', 'handling-label', handlingTemplates);
+            } else if (optional.id === 'recipient-country') {
+                $('show-country').checked = false;
+                applyCountry();
             } else if (optional.id === 'phone-number') {
                 $('show-phone').checked = false;
                 applyPhone();
@@ -694,14 +710,16 @@ input[type=file] { max-width: 250px; }
         document.addEventListener('DOMContentLoaded', checkBounds, { once: true });
         $('rotation').value = page.dataset.initialRotation;
         loadSettings();
-        // Per-print phone, label, note and image start off, even when migrating settings.
+        // Per-print country, phone, label, note and image start off, even when migrating settings.
         // Explicit eBay identifier rows remain visible until individually hidden.
+        $('show-country').checked = false;
         $('show-phone').checked = false;
         $('show-sender').checked = true;
         $('show-aviation').checked = false;
         $('delivery-template').value = $('handling-template').value = 'none';
         applyTemplate('delivery-template', 'delivery-note', deliveryTemplates);
         applyTemplate('handling-template', 'handling-label', handlingTemplates);
+        applyCountry();
         applyPhone();
         applyPaper();
         applySender();
