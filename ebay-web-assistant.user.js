@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         eBay Web Assistant
 // @namespace    urn:ebay-web-assistant:lawrenceoz
-// @version      1.4.0-rc.2
+// @version      1.4.0-rc.3
 // @description  Local shipping-address print previews for eBay Australia.
 // @author       LawrenceOZ
 // @license      GPL-3.0-only
@@ -78,9 +78,19 @@
             !fields.length || fields.some(line => !line)) {
             throw new Error('Unable to validate an Australian shipping address. International and unfamiliar layouts are not supported in this preview.');
         }
-        fields[fields.length - 1] = dedupeLocality(fields.at(-1), suburb);
-        if (!fields.at(-1)) throw new Error('Street address is incomplete.');
-        return { recipient, addressLines: fields, suburb, state, postcode, phone: clean(phoneNumber) };
+        // Classify only standalone, explicitly labelled identifier rows after
+        // the recipient. Never inspect the recipient or locality for identifiers,
+        // and never hide an ordinary row merely because it mentions eBay.
+        const identifiers = [];
+        const addressLines = [];
+        for (const field of fields) {
+            if (/^ebay\s*:\s*\S/iu.test(field)) identifiers.push(field);
+            else addressLines.push(field);
+        }
+        if (!addressLines.some(line => !/^ebay\s*:\s*$/iu.test(line))) throw new Error('Street address is incomplete.');
+        addressLines[addressLines.length - 1] = dedupeLocality(addressLines.at(-1), suburb);
+        if (!addressLines.at(-1)) throw new Error('Street address is incomplete.');
+        return { recipient, identifiers, addressLines, suburb, state, postcode, phone: clean(phoneNumber) };
     }
 
     function getAddressData(source) {
@@ -107,6 +117,7 @@
     function createPrintHTML(copyMode, data) {
         const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
         const streetLines = data.addressLines.map(line => '<div class="street-line">' + escapeHTML(line) + '</div>').join('');
+        const identifierLines = data.identifiers.map(line => '<div class="ebay-identifier" title="Right-click to hide this eBay identifier">' + escapeHTML(line) + '</div>').join('');
         const rotated = !copyMode;
         return `<!doctype html>
 <html lang="en">
@@ -137,7 +148,7 @@ input[type=file] { max-width: 250px; }
 #addresses { position: absolute; top: 120mm; left: 26mm; width: max-content; max-width: 175mm;
     font-family: Arial, Helvetica, sans-serif; font-size: 16pt; font-weight: bold; color: #111; line-height: 1.5;
     user-select: text; transform-origin: center center; overflow-wrap: anywhere; }
-#addresses .street-line, #addresses .phone-number { padding-left: 1em; }
+#addresses .street-line, #addresses .phone-number, #addresses .ebay-identifier { padding-left: 1em; }
 #addresses .locality { padding-left: 1em; }
 #addresses .hideable { font-size: 12pt; }
 #handling-label { font-size: 22pt; color: #333; margin: 0 0 0.6em; font-weight: bold; }
@@ -219,7 +230,7 @@ input[type=file] { max-width: 250px; }
             <button id="reset-position" class="action" type="button">Reset position</button>
             <button id="print" class="action" type="button">Print</button>
         </div>
-        <p class="help">X and Y are the visible address block’s left/top offsets on the paper, including rotation. Drag to adjust; double-click the address block to center/reset; Esc restores the starting position. Phone, note, label and image are off until selected for this print. Right-click any optional printed item to hide it. Save layout saves only generic paper, font and placement settings. Printer margins vary; confirm the preview before printing.</p>
+        <p class="help">X and Y are the visible address block’s left/top offsets on the paper, including rotation. Drag to adjust; double-click the address block to center/reset; Esc restores the starting position. Phone, note, label and image are off until selected for this print. Right-click an eBay identifier line or another optional printed item to hide that item only. Save layout saves only generic paper, font and placement settings. Printer margins vary; confirm the preview before printing.</p>
         <p id="status" role="status" aria-live="polite"></p>
     </section>
     <main id="preview">
@@ -230,6 +241,7 @@ input[type=file] { max-width: 250px; }
                 <div id="delivery-note" class="hideable" hidden></div>
                 <div class="recipient">To: ${escapeHTML(data.recipient)}</div>
                 <div id="phone-number" class="phone-number" hidden>${escapeHTML(data.phone)}</div>
+                ${identifierLines}
                 ${streetLines}
                 <div class="locality">${escapeHTML(data.suburb)}, ${escapeHTML(data.state)} ${escapeHTML(data.postcode)}</div>
                 <img id="local-image" class="forsign" alt="Local print image" hidden>
@@ -534,7 +546,7 @@ input[type=file] { max-width: 250px; }
         });
         block.addEventListener('contextmenu', event => {
             if (!(event.target instanceof Element)) return;
-            const optional = event.target.closest('.phone-number, .hideable, .forsign');
+            const optional = event.target.closest('.phone-number, .hideable, .forsign, .ebay-identifier');
             if (!optional) return;
             event.preventDefault();
             if (optional.id === 'local-image') removeImage();
@@ -547,7 +559,7 @@ input[type=file] { max-width: 250px; }
             } else if (optional.id === 'phone-number') {
                 $('show-phone').checked = false;
                 applyPhone();
-            } else optional.hidden = true;
+            } else preservePlacement(() => { optional.hidden = true; });
             checkBounds();
         });
         document.addEventListener('keydown', event => { if (event.key === 'Escape') restore(); });
@@ -567,7 +579,8 @@ input[type=file] { max-width: 250px; }
         document.addEventListener('DOMContentLoaded', checkBounds, { once: true });
         $('rotation').value = page.dataset.initialRotation;
         loadSettings();
-        // All optional printed content starts off, even when migrating settings.
+        // Per-print phone, label, note and image start off, even when migrating settings.
+        // Explicit eBay identifier rows remain visible until individually hidden.
         $('show-phone').checked = false;
         $('delivery-template').value = $('handling-template').value = 'none';
         applyTemplate('delivery-template', 'delivery-note', deliveryTemplates);
