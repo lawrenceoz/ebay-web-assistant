@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         eBay Web Assistant
 // @namespace    urn:ebay-web-assistant:lawrenceoz
-// @version      1.4.0-rc.4
+// @version      1.4.0-rc.5
 // @description  Local shipping-address print previews for eBay Australia.
 // @author       LawrenceOZ
 // @license      GPL-3.0-only
@@ -161,7 +161,7 @@ input[type=file] { max-width: 250px; }
 #status[data-warning="true"] { color: #a12816; font-weight: bold; }
 #preview { padding: 15px; overflow: auto; }
 #page { position: relative; margin: 0 auto; width: 210mm; height: 297mm; background: white; box-shadow: 0 2px 12px #999; overflow: hidden; }
-#sender-address { position: absolute; top: 8mm; left: 8mm; max-width: min(80mm, 45%); font: 10pt/1.35 Arial, Helvetica, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; }
+#sender-address { position: absolute; top: 10mm; left: 10mm; max-width: min(80mm, 45%); font: 10pt/1.35 Arial, Helvetica, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; }
 #addresses { position: absolute; top: 120mm; left: 26mm; width: max-content; max-width: 175mm;
     font-family: Arial, Helvetica, sans-serif; font-size: 16pt; font-weight: bold; color: #111; line-height: 1.5;
     user-select: text; transform-origin: center center; overflow-wrap: anywhere; }
@@ -260,13 +260,13 @@ input[type=file] { max-width: 250px; }
             <button id="reset-position" class="action" type="button">Reset position</button>
             <button id="print" class="action" type="button">Print</button>
         </div>
-        <p class="help">Original uses the original recipient offsets; double-click to center on the normal/rotated axis, then double-click again to restore; Esc resets. X/Y measure the visible recipient block. The optional sender is separate at the top left; only remember your own sender address on a trusted browser and verify recalled text is current. Phone, note, handling label, declaration and image start off for every print. Verify carrier requirements before using the unsigned aviation declaration, and sign it yourself only when truthful. Right-click an optional printed item to hide it. Save layout stores generic geometry only. Confirm the preview and printer margins before printing.</p>
+        <p class="help">Original uses the original recipient offsets; double-click to center on the normal/rotated axis, then double-click again to restore; Esc resets. X/Y measure the visible recipient block. The optional sender includes a From: label and starts 10 mm from the top and left; only remember your own sender address on a trusted browser and verify recalled text is current. Phone, note, handling label, declaration and image start off for every print. Verify carrier requirements before using the unsigned aviation declaration, and sign it yourself only when truthful. Right-click an optional printed item to hide it. Save layout stores generic geometry only. Confirm the preview and printer margins before printing.</p>
         <p id="sender-cache-status" role="status" aria-live="polite">Sender recall requires userscript-manager storage. The preview works without caching if it is unavailable.</p>
         <p id="status" role="status" aria-live="polite"></p>
     </section>
     <main id="preview">
         <div id="page" data-initial-rotation="${rotated ? 90 : 0}">
-            <div id="sender-address" hidden></div>
+            <div id="sender-address" hidden><strong id="sender-label">From:</strong> <span id="sender-text"></span></div>
             <div id="addresses">
                 <button id="dragHandle" type="button" tabindex="-1">Drag</button>
                 <div id="handling-label" class="hideable" hidden></div>
@@ -281,11 +281,19 @@ input[type=file] { max-width: 250px; }
                         <rect x="0" y="0" width="391" height="146" fill="white"/>
                         <g font-family="Arial, Helvetica, sans-serif" font-weight="normal" fill="black">
                             <text x="3" y="15" font-size="12" font-weight="bold">Aviation Security and Dangerous Goods Declaration*</text>
-                            <text x="3" y="63" font-size="12" font-weight="bold">Sign here:</text>
-                            <line x1="68" y1="64" x2="351" y2="64" stroke="black" stroke-width="1.3" stroke-dasharray="5 2.5"/>
-                            <g stroke="black" stroke-width="1.4" fill="none" stroke-linejoin="round" transform="translate(357 45)">
-                                <path d="M3 16 L7 8 L20 0 L24 4 L11 17 L3 16 Z"/>
-                                <path d="M7 8 L11 17 M17 3 L21 7 M3 16 L1 20"/>
+                            <text x="3" y="60" font-size="12" font-weight="bold">Sign here:</text>
+                            <line x1="68" y1="61" x2="344" y2="61" stroke="black" stroke-width="1.3" stroke-dasharray="5 2.5"/>
+                            <g id="signing-hand-icon" transform="translate(342 24)" fill="black" aria-hidden="true">
+                                <path d="M3 36.8 C4.2 33 6.3 29.1 10.9 25.4 L21.8 16.4
+                                    L17.4 17.2 L8.4 24.9 Q5.3 27 4.1 24.6 Q3.4 22.5 6.3 19.1
+                                    L12.1 12.4 Q14.5 10.1 19.7 8.5 L22.4 7 Q25.2 5.7 30.2 9
+                                    L35.6 5 Q38.4 2.7 40.3 6.3 Q42 9.1 37.8 11.6 L36.5 12.9
+                                    Q38.5 15 43.2 15 L46 15 Q49 15 49 18 L49 26.4
+                                    Q49 28.8 45.2 29.2 Q41.4 30.3 38.2 32 Q35.2 33.5 32.4 33.5
+                                    L17.2 33.5 Q13.1 33.5 13.4 30.6 Q13.7 27.5 17.9 27.1 L23.7 27.1
+                                    Q29.2 27 29.9 22.9 L30.1 19 L23.2 24.9 Q22 25.8 18.1 25.8
+                                    Q13.7 25.9 12 28.8 Q10.7 31 11.8 33.2 Q12.8 34.8 8.9 35.8
+                                    L3.9 37.2 Q2.9 37.5 3 36.8 Z"/>
                             </g>
                             <text x="3" y="78" font-size="10.4">
                                 <tspan x="3" y="78">*I, the sender, acknowledge that this article may be carried by air</tspan>
@@ -547,8 +555,10 @@ input[type=file] { max-width: 250px; }
             const sender = $('sender-address'), input = $('sender-input'), show = $('show-sender').checked;
             const text = normalizeSenderAddress(input.value);
             // The sender is independent of the recipient transform/drag.
-            sender.textContent = text === null ? '' : text;
-            sender.hidden = !show || !text;
+            // The label is presentation only: never insert it into the input or cache.
+            const senderText = text === null ? '' : text.replace(/^From\s*[:：]\s*/i, '');
+            $('sender-text').textContent = senderText;
+            sender.hidden = !show || !senderText;
             if (show && text === null) {
                 message('Sender address: use at most 6 lines, 100 characters per line and 420 characters total.', true);
                 return false;

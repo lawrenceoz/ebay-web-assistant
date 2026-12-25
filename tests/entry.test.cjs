@@ -92,7 +92,7 @@ function popupHarness(html, { saved } = {}) {
     const ids = ['page', 'addresses', 'dragHandle', 'status', 'paper', 'paper-width', 'paper-height', 'font-size',
         'rotation', 'layout', 'position-x', 'position-y', 'show-phone', 'phone-number', 'delivery-template', 'delivery-note', 'handling-template', 'handling-label',
         'width-control', 'height-control', 'paper-rule', 'local-image', 'local-file',
-        'show-sender', 'sender-address', 'sender-input', 'save-sender', 'clear-sender', 'sender-cache-status', 'show-aviation', 'aviation-declaration',
+        'show-sender', 'sender-address', 'sender-label', 'sender-text', 'sender-input', 'save-sender', 'clear-sender', 'sender-cache-status', 'show-aviation', 'aviation-declaration',
         'remove-image', 'save-settings', 'reset-position', 'print'];
     const e = Object.fromEntries(ids.map(id => [id, new Element({ id })]));
     const identifiers = [...html.matchAll(/<div class="ebay-identifier"[^>]*>(.*?)<\/div>/g)].map(match => {
@@ -108,6 +108,7 @@ function popupHarness(html, { saved } = {}) {
     Object.assign(e['font-size'], { value: '16' });
     Object.assign(e.layout, { value: 'original' });
     e['show-sender'].checked = true; e['sender-address'].hidden = true;
+    e['sender-label'].textContent = html.match(/<strong id="sender-label">(.*?)<\/strong>/)[1];
     e['save-sender'].disabled = e['clear-sender'].disabled = true;
     e['show-aviation'].checked = false; e['aviation-declaration'].hidden = true;
     Object.assign(e['show-phone'], { checked: false, disabled: /id="show-phone"[^>]*disabled/.test(html) });
@@ -124,7 +125,7 @@ function popupHarness(html, { saved } = {}) {
     e.page.getBoundingClientRect = () => ({ top: 0, left: 0, width: mm(e.page.style.width) * scale, height: mm(e.page.style.height) * scale,
         right: mm(e.page.style.width) * scale, bottom: mm(e.page.style.height) * scale });
     e['sender-address'].getBoundingClientRect = () => {
-        const left = 8 * scale, top = 8 * scale, width = 120, height = 14 * e['sender-address'].textContent.split('\n').length;
+        const left = 10 * scale, top = 10 * scale, width = 120, height = 14 * e['sender-text'].textContent.split('\n').length;
         return { left, top, width, height, right: left + width, bottom: top + height };
     };
     e.addresses.getBoundingClientRect = () => {
@@ -517,21 +518,29 @@ test('legacy default centered preference migrates to Original without losing exp
 
 test('sender is checked by default but empty prints nothing, independent of rotated recipient, editable plain text and bounded', async () => {
     const entry = syntheticEntry(); entry.click(entry.first);
-    const { e, calls, stored } = popupHarness(await entry.html());
+    const html = await entry.html();
+    assert.match(html, /#sender-address \{ position: absolute; top: 10mm; left: 10mm;/);
+    const { e, calls, stored } = popupHarness(html);
+    assert.equal(e['sender-label'].textContent, 'From:');
     assert.equal(e['show-sender'].checked, true); assert.equal(e['sender-address'].hidden, true);
     assert.equal(e['save-sender'].disabled, true); assert.equal(e['clear-sender'].disabled, true); // no GM storage in this fixture
     const x = e['position-x'].value, y = e['position-y'].value;
     e['sender-input'].value = '  Example Sender  \r\nPO BOX 000\nEXAMPLE-文字 & <img src=x onerror=alert(1)>  ';
     e['sender-input'].fire('input');
-    assert.equal(e['sender-address'].textContent, 'Example Sender\nPO BOX 000\nEXAMPLE-文字 & <img src=x onerror=alert(1)>');
+    assert.equal(e['sender-text'].textContent, 'Example Sender\nPO BOX 000\nEXAMPLE-文字 & <img src=x onerror=alert(1)>');
     assert.equal(e['sender-address'].hidden, false); assertXY(e, x, y);
     e['show-sender'].checked = false; e['show-sender'].fire('change');
     assert.equal(e['sender-address'].hidden, true); assertXY(e, x, y);
     e['show-sender'].checked = true; e['show-sender'].fire('change');
     assert.equal(e['sender-address'].hidden, false);
-    setXY(e, 8, 8); assert.match(e.status.textContent, /overlap/);
-    assert.equal(e['sender-address'].getBoundingClientRect().left, 8 * 3.78);
-    assert.equal(e['sender-address'].getBoundingClientRect().top, 8 * 3.78);
+    setXY(e, 10, 10); assert.match(e.status.textContent, /overlap/);
+    assert.equal(e['sender-address'].getBoundingClientRect().left, 10 * 3.78);
+    assert.equal(e['sender-address'].getBoundingClientRect().top, 10 * 3.78);
+    e['sender-input'].value = 'From: Example Sender'; e['sender-input'].fire('input');
+    assert.equal(e['sender-text'].textContent, 'Example Sender');
+    assert.equal(e['sender-input'].value, 'From: Example Sender');
+    e['sender-input'].value = 'From:'; e['sender-input'].fire('input');
+    assert.equal(e['sender-address'].hidden, true);
     e['reset-position'].fire('click'); near(e.addresses.style.left, 26); near(e.addresses.style.top, 70);
     e['sender-input'].value = 'X'.repeat(101); e['sender-input'].fire('input');
     assert.equal(e['sender-address'].hidden, true); assert.match(e.status.textContent, /Sender address/);
@@ -574,7 +583,7 @@ test('sender manager-scoped cache is read only for exact ready popup; trusted sa
     const next = popupHarness(await again.html()); again.popup.document = next.document;
     again.calls.intervals[1].fn();
     assert.equal(next.e['show-sender'].checked, true);
-    assert.equal(next.e['sender-address'].textContent, 'Example Return\nEXAMPLE-文字 & <img src=x>');
+    assert.equal(next.e['sender-text'].textContent, 'Example Return\nEXAMPLE-文字 & <img src=x>');
     next.e['clear-sender'].fire('click', { isTrusted: false });
     assert.equal(gm.has(key), true);
     next.e['clear-sender'].fire('click', { isTrusted: true });
@@ -595,6 +604,7 @@ test('unsigned code-only aviation declaration is opt-in and removable without ne
     assert.match(html, /Aviation Security and Dangerous Goods Declaration\*/);
     assert.match(html, /<text[^>]*>Sign here:<\/text>/);
     assert.match(html, /stroke-dasharray="5 2.5"/);
+    assert.match(html, /<g id="signing-hand-icon" transform="translate\(342 24\)" fill="black"[^>]*>\s*<path d="M3 36\.8[\s\S]*? Z"\/>/);
     const wording = html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
     assert.match(wording, /\*I, the sender, acknowledge that this article may be carried by air and will be subject to aviation security and clearing procedures, and I declare that it does not contain any dangerous or prohibited goods, explosive or incendiary devices\. A false declaration is a criminal offence\./);
     assert.match(wording, /If this declaration is not signed this article cannot be carried by air/);
