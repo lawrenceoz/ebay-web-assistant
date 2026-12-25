@@ -477,7 +477,10 @@ test('sender default check, plain-text top-left placement independent of rotated
     const sender = 'Example Sender\nPO BOX 000\nEXAMPLE-文字 & <img src=x onerror=alert(1)>';
     await popup.locator('#sender-input').fill(sender);
     assert.equal(await popup.locator('#sender-address').isVisible(), true);
-    assert.equal(await popup.locator('#sender-address').textContent(), sender);
+    assert.equal(await popup.locator('#sender-address').textContent(), 'From: ' + sender);
+    assert.equal(await popup.locator('#sender-label').textContent(), 'From:');
+    assert.equal(await popup.locator('#sender-text').textContent(), sender);
+    assert.equal(await popup.locator('#sender-input').inputValue(), sender);
     assert.equal(await popup.locator('#sender-address img').count(), 0);
     const senderXY = async () => popup.evaluate(() => {
         const page = document.getElementById('page'), p = page.getBoundingClientRect();
@@ -485,18 +488,29 @@ test('sender default check, plain-text top-left placement independent of rotated
         const scale = p.width / Number.parseFloat(page.style.width);
         return { x: (b.left - p.left) / scale, y: (b.top - p.top) / scale };
     });
-    await expectNearMm((await senderXY()).x, 8); await expectNearMm((await senderXY()).y, 8);
+    await expectNearMm((await senderXY()).x, 10); await expectNearMm((await senderXY()).y, 10);
     await setXY(popup, 30, 55);
-    await expectNearMm((await senderXY()).x, 8); await expectNearMm((await senderXY()).y, 8);
+    await expectNearMm((await senderXY()).x, 10); await expectNearMm((await senderXY()).y, 10);
     await assertXY(popup, 30, 55);
     await popup.locator('#show-sender').uncheck();
     assert.equal(await popup.locator('#sender-address').boundingBox(), null);
+    assert.equal(await popup.locator('#sender-label').isVisible(), false);
     await popup.locator('#show-sender').check();
     assert.equal(await popup.locator('#sender-address').isVisible(), true);
     await popup.emulateMedia({ media: 'print' });
     assert.equal(await popup.locator('#sender-address').isVisible(), true);
+    assert.equal(await popup.locator('#sender-label').isVisible(), true);
+    await expectNearMm((await senderXY()).x, 10); await expectNearMm((await senderXY()).y, 10);
     assert.equal(await popup.locator('.toolbar').isVisible(), false);
     await popup.emulateMedia({ media: 'screen' });
+    await popup.locator('#rotation').selectOption('0');
+    await expectNearMm((await senderXY()).x, 10); await expectNearMm((await senderXY()).y, 10);
+    await popup.locator('#sender-input').fill('From: Example Sender');
+    assert.equal(await popup.locator('#sender-address').textContent(), 'From: Example Sender');
+    assert.equal(await popup.locator('#sender-input').inputValue(), 'From: Example Sender');
+    await popup.locator('#sender-input').fill('');
+    assert.equal(await popup.locator('#sender-label').isVisible(), false);
+    await popup.locator('#sender-input').fill(sender);
     await popup.locator('#save-settings').click();
     const stored = await popup.evaluate(() => JSON.stringify(Object.fromEntries(Object.entries(localStorage))));
     assert.doesNotMatch(stored, /Example Sender|EXAMPLE-文字|sender-address/);
@@ -526,13 +540,15 @@ test('sender cache is manager-scoped with trusted click Save/Clear and automatic
     await popup.close();
     const again = await openPopup(page, '#primary span:first-child');
     await again.waitForFunction(() => !document.getElementById('save-sender').disabled);
-    assert.equal(await again.locator('#sender-address').textContent(), edited);
+    assert.equal(await again.locator('#sender-address').textContent(), 'From: ' + edited);
+    assert.equal(await again.locator('#sender-input').inputValue(), edited);
     assert.equal(await again.locator('#show-sender').isChecked(), true);
     await again.locator('#clear-sender').evaluate(button => button.click());
     assert.equal(await page.evaluate(key => window.__gmCache[key], key), edited);
     await again.locator('#clear-sender').click();
     assert.equal(await page.evaluate(key => Object.hasOwn(window.__gmCache, key), key), false);
     assert.equal(await again.locator('#sender-address').boundingBox(), null);
+    assert.equal(await again.locator('#sender-label').isVisible(), false);
     assert.equal(await again.locator('#sender-input').inputValue(), '');
     assert.deepEqual(unexpected, []);
 });
@@ -552,6 +568,20 @@ test('optional code-only unsigned aviation SVG prints with signature line, no re
     assert.match(declaration, /Sign here:/);
     assert.match(declaration, /\*I, the sender, acknowledge that this article may be carried by air and will be subject to aviation security and clearing procedures, and I declare that it does not contain any dangerous or prohibited goods, explosive or incendiary devices\. A false declaration is a criminal offence\./);
     assert.match(declaration, /If this declaration is not signed this article cannot be carried by air/);
+    async function assertSigningHandFits() {
+        const geometry = await popup.locator('#signing-hand-icon').evaluate(node => {
+            const b = node.getBBox();
+            const m = node.transform.baseVal.getItem(0).matrix;
+            return { x: b.x + m.e, y: b.y + m.f, width: b.width, height: b.height };
+        });
+        assert.ok(geometry.width >= 43 && geometry.height >= 30, 'recognizable hand/pen silhouette: ' + JSON.stringify(geometry));
+        assert.ok(geometry.x >= 344 && geometry.x + geometry.width <= 391 &&
+            geometry.y >= 27 && geometry.y + geometry.height <= 62,
+            'Signing hand should fit the available right-hand signature space: ' + JSON.stringify(geometry));
+        const lineEnd = Number(await popup.locator('#aviation-declaration line').getAttribute('x2'));
+        assert.ok(lineEnd <= geometry.x, 'dashed signature line must not overlap the hand');
+        assert.equal(await popup.locator('#signing-hand-icon path').count(), 1);
+    }
     async function assertDeclarationTextFits() {
         const geometry = await popup.locator('#aviation-declaration svg').evaluate(svg => {
             const viewBox = svg.viewBox.baseVal;
@@ -578,11 +608,13 @@ test('optional code-only unsigned aviation SVG prints with signature line, no re
             'body copy must not inherit the bold recipient weight');
     }
     await assertDeclarationTextFits();
+    await assertSigningHandFits();
     await assertXY(popup, 30, 35);
     await popup.emulateMedia({ media: 'print' });
     assert.equal(await popup.locator('.toolbar').isVisible(), false);
     assert.equal(await popup.locator('#aviation-declaration').isVisible(), true);
     await assertDeclarationTextFits();
+    await assertSigningHandFits();
     const pdf = await popup.pdf({ preferCSSPageSize: true, printBackground: true });
     assert.equal(pdf.subarray(0, 4).toString(), '%PDF'); assert.ok(pdf.length > 1000);
     await popup.emulateMedia({ media: 'screen' });
