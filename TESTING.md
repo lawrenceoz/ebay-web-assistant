@@ -27,8 +27,9 @@ If a compatible Chromium executable is already installed, set `CHROMIUM_PATH` to
 - **RC3: 21/21 synthetic integration tests passed locally.**
 - RC3's updated 17-test Playwright suite is prepared; its JavaScript passes a syntax check. The local development environment lacks the Chromium executable, so RC3 browser rendering tests have not run locally.
 - No real eBay order and no printer were accessed; no real buyer information was included.
+- **RC3:** [GitHub Actions run 51803665517](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51803665517) passed for commit `f4fd846`, including all 17 Chromium synthetic-page browser tests and entire-row layout collapse. The earlier run exposed a synthetic fixture encoding issue; it was corrected with explicit UTF-8 without weakening Unicode/escaping assertions.
 - **Previous RC2:** [GitHub Actions run 51802170308](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51802170308) succeeded for commit `ad9286c`, including the syntax check, synthetic tests and updated Chromium synthetic-page suite.
-- **Previous RC1:** [GitHub Actions run 51799535113](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51799535113) succeeded for commit `85cf2ef`, including the syntax check, synthetic tests, and Chromium browser suite. These previous results do not establish RC3 browser results.
+- **Previous RC1:** [GitHub Actions run 51799535113](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51799535113) succeeded for commit `85cf2ef`, including the syntax check, synthetic tests, and Chromium browser suite. 
 
 ## Manual acceptance before a stable release
 

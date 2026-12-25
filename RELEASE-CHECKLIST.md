@@ -9,7 +9,7 @@ The current candidate is an experimental source preview; it is not a stable rele
 - [x] RC2 neutral layout, opt-in printed content, and position/storage synthetic regression checks.
 - [x] Verify RC2 updated Chromium browser suite in clean CI ([passing CI run](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51802170308)).
 - [x] RC3 identifier-line classification, entire-row hiding, no persistence, and layout synthetic regression checks.
-- [ ] Verify RC3 updated Chromium browser suite in clean CI.
+- [x] Verify RC3 updated Chromium browser suite in clean CI ([passing CI run](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51803665517)).
 - [ ] Confirm actual eBay Australia selectors and physical-printer output with authorized testing.
 - [ ] Recheck source, documentation and fixtures for private data or secrets.
 - [ ] Document supported browsers, userscript managers and paper sizes based on verified behavior.
