@@ -1,6 +1,6 @@
 {
   "name": "ebay-web-assistant",
-  "version": "1.4.0-rc.9",
+  "version": "1.4.0-rc.10",
   "private": true,
   "description": "Local-only eBay Australia address-print preview userscript (experimental preview candidate).",
   "scripts": {

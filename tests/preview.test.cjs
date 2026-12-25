@@ -25,10 +25,11 @@ function html(s) {
 function fieldsMarkup(fields) {
     return fields.map(text => '<span class="tooltip__host clickable">' + html(text) + '</span>').join('<br>');
 }
-async function fixture(t, { fields = defaultFields, second = null, phone = '0000 000 000', gmCache = null, restrictive = false, wrapping = false } = {}) {
+async function fixture(t, { fields = defaultFields, second = null, phone = '0000 000 000', gmCache = null, restrictive = false, wrapping = false, copyTitle = null } = {}) {
     const context = await browser.newContext({ viewport: { width: 1024, height: 900 } });
     t.after(async () => context.close());
     const unexpected = [];
+    const titleAttr = copyTitle === null ? '' : ' title="' + html(copyTitle) + '"';
     await context.route('**/*', async route => {
         if (route.request().url() !== fixtureUrl) {
             unexpected.push(route.request().url());
@@ -44,8 +45,8 @@ async function fixture(t, { fields = defaultFields, second = null, phone = '0000
                 '<div class="address" id="primary">' + fieldsMarkup(fields) + '</div>' +
                 (second ? '<div class="address" id="secondary">' + fieldsMarkup(second) + '</div>' : '') +
                 (phone ? '<div class="phone ship-itm"><span class="tooltip__host clickable">' + html(phone) + '</span></div>' : '') +
-                (wrapping ? '<div id="copy-row" style="display:flex;flex-wrap:wrap;justify-content:flex-end;width:150px;gap:3px"><span id="unrelated-note" style="width:80px">Note</span><button id="copy" aria-label="Copy address to clipboard."><span>Copy</span></button></div>' :
-                    '<button id="copy" aria-label="Copy address to clipboard."><span>Copy</span></button>') +
+                (wrapping ? '<div id="copy-row" style="display:flex;flex-wrap:wrap;justify-content:flex-end;width:150px;gap:3px"><span id="unrelated-note" style="width:80px">Note</span><button id="copy" aria-label="Copy address to clipboard."' + titleAttr + '><span>Copy</span></button></div>' :
+                    '<button id="copy" aria-label="Copy address to clipboard."' + titleAttr + '><span>Copy</span></button>') +
                 '<button id="unrelated">Unrelated</button>'
         });
     });
@@ -371,125 +372,155 @@ test('blocked popup reports failure without making any preview Blob URL', async 
     assert.equal(await page.evaluate(() => window.revocations), 0);
 });
 
-test('native independent print action is visible, trusted, single-window, keyboard-accessible and SPA-safe', async t => {
-    const { page, context, unexpected } = await fixture(t, { gmCache: {} });
-    const action = page.locator('[data-ebay-web-assistant-print="true"]');
-    await action.waitFor({ state: 'visible' });
-    assert.equal(await action.count(), 1);
-    assert.equal(await action.textContent(), 'Print preview');
-    assert.equal(await page.locator('#copy').textContent(), 'Copy');
-    assert.equal(await page.locator('#copy + [data-ebay-web-assistant-print]').count(), 1);
-    await page.evaluate(() => {
-        const nativeOpen = window.open.bind(window);
-        window.openCalls = []; window.alternateOpenCalls = 0; window.previewBlobs = 0;
-        const createBlobURL=URL.createObjectURL.bind(URL); URL.createObjectURL=value=>{window.previewBlobs++;return createBlobURL(value);};
-        window.open = (...args) => { window.openCalls.push(args); return nativeOpen(...args); };
-        window.unsafeWindow = { open() { window.alternateOpenCalls++; throw new Error('must not use page-controlled alternate'); } };
-    });
-    await action.evaluate(node => node.click());
-    assert.deepEqual(await page.evaluate(() => window.openCalls), []);
-    assert.equal(context.pages().length, 1);
-    const [popup] = await Promise.all([page.waitForEvent('popup'), action.click()]);
-    await popup.locator('#page').waitFor();
-    await popup.waitForFunction(() => !document.getElementById('remember-settings').disabled);
-    assert.equal(context.pages().length, 2);
-    assert.deepEqual(await page.evaluate(() => window.openCalls), [['about:blank', '_blank', 'width=850,height=900']]);
-    assert.equal(await page.evaluate(() => window.alternateOpenCalls), 0);
-    assert.equal(await page.evaluate(() => window.previewBlobs), 0);
-    assert.equal(await popup.evaluate(() => window.opener), null);
-    assert.equal(popup.url(), 'about:blank');
-    assert.equal(await popup.evaluate(() => document.URL), 'about:blank');
-    assert.equal(await popup.locator('script').count(), 0);
-    assert.match(await popup.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content'), /script-src 'none'/);
-    assert.match(await popup.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content'), /connect-src 'none'/);
-    assert.equal(await popup.locator('.recipient').textContent(), 'To: Example McName');
+test('native lazy portal tooltip gains one readable hint; repeated hover, focus and SPA replacement leave layout unchanged', async t => {
+    const original='Copy full address to clipboard', hint=original+' — Double-click to print envelope';
+    const {page,context,unexpected}=await fixture(t,{gmCache:{},copyTitle:original});
+    const copy=page.locator('#copy'), tip=page.locator('#copy-tip');
+    assert.equal(await copy.getAttribute('title'),hint);
+    assert.equal(await copy.getAttribute('aria-label'),'Copy address to clipboard.');
+    assert.equal(await copy.getAttribute('style'),null);
+    assert.equal(await page.locator('[data-ebay-web-assistant-print],[data-ebay-web-assistant-pair],[data-ebay-web-assistant-break]').count(),0);
+    await page.evaluate(({original})=>{
+        const nativeCopy=document.getElementById('copy');
+        window.originalCopyParent=nativeCopy.parentNode;
+        window.nativeClicks=0; window.openCalls=[]; window.previewBlobs=0;
+        const nativeOpen=window.open.bind(window), nativeURL=URL.createObjectURL.bind(URL);
+        window.open=(...args)=>{window.openCalls.push(args);return nativeOpen(...args);};
+        URL.createObjectURL=value=>{window.previewBlobs++;return nativeURL(value);};
+        const unrelated=document.createElement('div');
+        unrelated.id='unrelated-tooltip'; unrelated.setAttribute('role','tooltip'); unrelated.textContent=original;
+        document.body.appendChild(unrelated);
+        window.attachNativeTooltip=button=>{
+            const show=()=>{
+                if(document.getElementById('copy-tip'))return;
+                const overlay=document.createElement('div'); overlay.id='copy-tip'; overlay.setAttribute('role','tooltip');
+                overlay.style.cssText='position:absolute;left:200px;top:20px;pointer-events:none;';
+                const span=document.createElement('span'), text=document.createTextNode(original);
+                span.appendChild(text); overlay.appendChild(span); document.body.appendChild(overlay);
+                window.nativeTipSpan=span;window.nativeTipText=text;
+                button.setAttribute('aria-describedby','copy-tip');
+            };
+            const hide=()=>{
+                const overlay=document.getElementById('copy-tip');
+                if(overlay){window.detachedNativeTip=overlay;overlay.remove();}
+                button.removeAttribute('aria-describedby');
+            };
+            button.addEventListener('pointerenter',show); button.addEventListener('pointerleave',hide);
+            button.addEventListener('focus',show); button.addEventListener('blur',hide);
+            button.addEventListener('click',()=>window.nativeClicks++);
+        };
+        window.attachNativeTooltip(nativeCopy);
+    },{original});
+    const waitHint=()=>page.waitForFunction(expected=>document.getElementById('copy-tip')?.textContent===expected,hint);
+    await copy.hover(); await waitHint();
+    assert.equal(await tip.textContent(),hint);
+    assert.equal(await page.locator('#unrelated-tooltip').textContent(),original);
+    assert.equal(await page.evaluate(()=>document.getElementById('copy-tip').firstChild===window.nativeTipSpan&&window.nativeTipSpan.firstChild===window.nativeTipText),true);
+    assert.equal(await copy.getAttribute('aria-describedby'),'copy-tip');
+    await page.evaluate(()=>{window.nativeTipText.textContent='Copied!';});
+    await page.waitForFunction(()=>document.getElementById('copy-tip')?.textContent==='Copied!');
+    // Let the coalesced native tooltip observer process the confirmation text.
+    await page.waitForTimeout(80);
+    assert.equal(await tip.textContent(),'Copied!');
+    await page.evaluate(value=>{window.nativeTipText.textContent=value;},original);
+    await waitHint();
+    await page.locator('#unrelated').hover();
+    await tip.waitFor({state:'detached'});
+    await page.waitForFunction(expected=>window.detachedNativeTip?.textContent===expected,original);
+    await copy.hover(); await waitHint();
+    await page.locator('#unrelated').hover(); await tip.waitFor({state:'detached'});
+    await copy.focus(); await waitHint(); // native keyboard-focus tooltip lifecycle
+    await page.locator('#unrelated').focus(); await tip.waitFor({state:'detached'});
+    assert.deepEqual(await page.evaluate(()=>window.openCalls),[]);
+    assert.equal(await copy.evaluate(node=>node.parentNode===window.originalCopyParent),true);
+    assert.equal(await copy.getAttribute('style'),null);
+    assert.equal(await copy.getAttribute('aria-label'),'Copy address to clipboard.');
+
+    // The normal native Copy click is not consumed. Only a trusted dblclick
+    // opens exactly one permanent about:blank preview with manager recall.
+    await copy.click(); assert.equal(await page.evaluate(()=>window.nativeClicks),1);
+    assert.equal(context.pages().length,1);
+    await copy.evaluate(node=>node.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true})));
+    assert.equal(await page.evaluate(()=>window.openCalls.length),0);
+    const popup=await openPopup(page,'#copy span');
+    assert.equal(context.pages().length,2);
+    assert.deepEqual(await page.evaluate(()=>window.openCalls),[['about:blank','_blank','width=850,height=900']]);
+    assert.equal(await page.evaluate(()=>window.previewBlobs),0);
+    assert.equal(await popup.evaluate(()=>window.opener),null);
+    assert.equal(popup.url(),'about:blank');
     await popup.locator('#sender-input').fill('Example Return');
-    assert.equal(await page.evaluate(key => window.__gmCache[key].sender, CACHE_KEY), 'Example Return');
-    assert.equal(await popup.evaluate(() => typeof window.GM_setValue), 'undefined');
+    assert.equal(await page.evaluate(key=>window.__gmCache[key].sender,CACHE_KEY),'Example Return');
     await popup.close();
 
-    // A replaced native eBay control gets one new independent action; the
-    // old action is removed, and a hidden address does not receive one.
-    await page.evaluate(() => {
-        const copy = document.getElementById('copy');
-        copy.nextElementSibling.setAttribute('data-old-action', 'true');
-        copy.replaceWith(copy.cloneNode(true));
+    // React-like native replacement in its original parent; no extra action
+    // exists (nor reparenting/inline style mutation) before or after hover.
+    await page.locator('#unrelated').focus(); await page.locator('#unrelated').hover();
+    await page.evaluate(original=>{
+        const old=document.getElementById('copy'), parent=window.originalCopyParent;
+        const next=old.cloneNode(true); next.setAttribute('title',original);next.removeAttribute('aria-describedby');
+        parent.insertBefore(next,old);parent.removeChild(old);window.attachNativeTooltip(next);
+        window.oldNativeCopy=old;
+    },original);
+    await page.waitForFunction(expected=>document.getElementById('copy').title===expected,hint);
+    assert.equal(await page.evaluate(()=>window.oldNativeCopy.title),original);
+    await copy.hover(); await waitHint();
+    assert.equal(await copy.evaluate(node=>node.parentNode===window.originalCopyParent),true);
+    assert.equal(await page.locator('[data-ebay-web-assistant-print],[data-ebay-web-assistant-pair],[data-ebay-web-assistant-break]').count(),0);
+    // Keep the exact enhanced node so cleanup is verified even if hiding
+    // the address moves the hovered Copy button and native pointerleave
+    // removes its portal. Do not require the tooltip to remain mounted.
+    await page.locator('#primary').evaluate(node=>{
+        window.hiddenAddressTip=document.getElementById('copy-tip');
+        node.hidden=true;
     });
-    await page.locator('[data-old-action]').waitFor({ state: 'detached' });
-    await action.waitFor({ state: 'visible' });
-    assert.equal(await action.count(), 1);
-    // Move the same native Copy button inside an address, as some page
-    // layouts do. The independent action follows it and its dblclick cannot
-    // bubble into the delegated address handler as a second popup.
-    await page.evaluate(() => document.getElementById('primary').append(document.getElementById('copy')));
-    await page.locator('#primary > #copy + [data-ebay-web-assistant-print]').waitFor({ state: 'visible' });
-    const [doublePopup] = await Promise.all([page.waitForEvent('popup'), action.dblclick()]);
-    await doublePopup.locator('#page').waitFor();
-    assert.equal(context.pages().length, 2);
-    assert.equal(await page.evaluate(() => window.openCalls.length), 2);
-    await doublePopup.close();
-    await page.locator('#primary').evaluate(node => { node.hidden = true; });
-    await action.waitFor({ state: 'detached' });
-    const hidden = await fixture(t);
-    await hidden.page.locator('#primary').evaluate(node => { node.hidden = true; });
-    await hidden.page.locator('[data-ebay-web-assistant-print]').waitFor({ state: 'detached' });
-    await expectAlertWithoutPopup(hidden.page, '#copy', /not fully visible/);
-
-    await page.locator('#primary').evaluate(node => { node.hidden = false; });
-    await action.waitFor({ state: 'visible' });
-    assert.equal(await action.count(), 1);
-    const [keyboardPopup] = await Promise.all([page.waitForEvent('popup'), action.press('Enter')]);
-    await keyboardPopup.locator('#page').waitFor();
-    await keyboardPopup.waitForFunction(() => !document.getElementById('remember-settings').disabled);
-    assert.equal(await keyboardPopup.locator('#rotation').inputValue(), '0');
-    assert.equal(await keyboardPopup.locator('#sender-input').inputValue(), 'Example Return');
-    await keyboardPopup.close();
-    // The moved native Copy contains another span; target the original
-    // recipient field specifically, not a nested Copy label.
-    const recipientTrigger = '#primary > span.tooltip__host.clickable:first-child';
-    assert.equal(await page.locator(recipientTrigger).count(), 1);
-    assert.equal(await page.locator(recipientTrigger).textContent(), 'Example McName');
-    const rotated = await openPopup(page, recipientTrigger);
-    assert.equal(context.pages().length, 2);
-    assert.equal(await rotated.locator('#rotation').inputValue(), '90');
-    assert.equal(await rotated.locator('#sender-input').inputValue(), 'Example Return');
-    assert.equal(await page.evaluate(() => window.openCalls.length), 4);
-    assert.deepEqual(unexpected, []);
+    await page.waitForFunction(expected=>document.getElementById('copy').title===expected &&
+        window.hiddenAddressTip?.textContent===expected &&
+        (!document.getElementById('copy-tip') || document.getElementById('copy-tip').textContent===expected),original);
+    await expectAlertWithoutPopup(page,'#copy',/not fully visible/);
+    await page.locator('#primary').evaluate(node=>{node.hidden=false;});
+    const rotated=await openPopup(page,'#primary > span.tooltip__host.clickable:first-child');
+    assert.equal(await rotated.locator('#rotation').inputValue(),'90');
+    assert.equal(await rotated.locator('#sender-input').inputValue(),'Example Return');
+    assert.equal(await page.evaluate(()=>window.openCalls.length),2);
+    assert.deepEqual(unexpected,[]);
 });
 
-test('compact flex pair keeps Copy and Print together in narrow wrapping layout and leaves native clicks delegated', async t => {
+test('native Copy in narrow wrapping layout retains parent and untouched styles; only recognized local tooltip is edited', async t => {
+    const original='Copy full address to clipboard', hint=original+' — Double-click to print envelope';
     const {page,context}=await fixture(t,{wrapping:true});
     await page.setViewportSize({width:320,height:640});
-    const copy=page.locator('#copy'), action=page.locator('[data-ebay-web-assistant-print]');
-    assert.equal(await page.locator('#copy-row > #copy + [data-ebay-web-assistant-print]').count(),1);
-    const copied=await copy.boundingBox(), printed=await action.boundingBox();
-    assert.ok(Math.abs(copied.y+copied.height/2-printed.y-printed.height/2)<1,'copy and print share the same horizontal row');
-    assert.ok(printed.x>=copied.x+copied.width,'print immediately follows copy');
-    assert.ok(printed.x-copied.x-copied.width<12,'compact gap');
-    assert.equal(await page.locator('#copy-row').evaluate(node=>getComputedStyle(node).flexWrap),'wrap');
-    assert.equal(await page.locator('#unrelated-note').evaluate(node=>node.style.width),'80px');
+    const copy=page.locator('#copy');
+    assert.equal(await page.locator('#copy-row > #copy').count(),1);
+    assert.equal(await page.locator('#copy-row > *').count(),2);
+    assert.equal(await page.locator('#copy-row').getAttribute('style'),'display:flex;flex-wrap:wrap;justify-content:flex-end;width:150px;gap:3px');
+    assert.equal(await copy.getAttribute('style'),null);
+    assert.equal(await copy.getAttribute('title'),null); // never invent a native title
     await page.evaluate(()=>{
         window.nativeClicks=window.delegatedClicks=0;
         document.getElementById('copy').addEventListener('click',()=>window.nativeClicks++);
         document.getElementById('copy-row').addEventListener('click',event=>{if(event.target.closest('#copy'))window.delegatedClicks++;});
-        window.originalCopyParent = document.getElementById('copy-row');
     });
     await copy.click();
     assert.deepEqual(await page.evaluate(()=>[window.nativeClicks,window.delegatedClicks]),[1,1]);
     assert.equal(context.pages().length,1);
-    const [popup]=await Promise.all([page.waitForEvent('popup'),action.click()]);
-    await popup.locator('#page').waitFor();
+    // Model a native/local eBay tooltip wrapper with an overlay and no
+    // aria-describedby, created by the site itself, not our script.
+    await page.evaluate(original=>{
+        const button=document.getElementById('copy');
+        const wrapper=document.createElement('span'); wrapper.className='tooltip'; wrapper.id='native-tooltip-wrapper';
+        button.parentNode.insertBefore(wrapper,button);wrapper.appendChild(button);
+        const overlay=document.createElement('span');overlay.className='tooltip__overlay';overlay.id='local-tip';
+        overlay.appendChild(document.createTextNode(original));wrapper.appendChild(overlay);
+    },original);
+    await page.waitForFunction(expected=>document.getElementById('local-tip')?.textContent===expected,hint);
+    assert.equal(await page.locator('#native-tooltip-wrapper > #copy').count(),1);
+    assert.equal(await page.locator('#native-tooltip-wrapper > *').count(),2);
+    assert.equal(await page.locator('#native-tooltip-wrapper').getAttribute('style'),null);
+    assert.equal(await page.locator('#unrelated-note').evaluate(node=>node.style.width),'80px');
+    assert.equal(await page.locator('[data-ebay-web-assistant-print],[data-ebay-web-assistant-pair],[data-ebay-web-assistant-break]').count(),0);
+    const popup=await openPopup(page,'#copy span');
     assert.equal(popup.url(),'about:blank');
-    assert.deepEqual(await page.evaluate(()=>[window.nativeClicks,window.delegatedClicks]),[1,1]);
-    await popup.close();
-    await page.evaluate(()=>{
-        const copy=document.getElementById('copy'), parent=window.originalCopyParent;
-        const replacement=copy.cloneNode(true); parent.insertBefore(replacement,copy); parent.removeChild(copy);
-    });
-    await page.locator('#copy-row > #copy + [data-ebay-web-assistant-print]').waitFor();
-    assert.equal(await page.locator('[data-ebay-web-assistant-print]').count(),1);
 });
-
 test('owned about:blank direct DOM works under inherited restrictive CSP and Trusted Types without executable markup', async t => {
     const {page,unexpected}=await fixture(t,{restrictive:true,gmCache:{}});
     const popup=await openPopup(page);
