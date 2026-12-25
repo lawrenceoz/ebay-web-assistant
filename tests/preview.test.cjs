@@ -180,9 +180,61 @@ test('five/six fields without country, preserve suffix ambiguity and omit absent
     assert.equal(await popup.locator('.locality').textContent(), 'Town, NSW 2000');
     assert.equal(await popup.locator('.phone-number').isVisible(), false);
 });
+test('validated recipient country starts hidden, prints on demand, collapses and keeps placement without storage', async t => {
+    const fields = ['Example Recipient', '8 Sample Road', 'Town', 'NSW', '2000', 'aU'];
+    const { page, unexpected } = await fixture(t, { fields });
+    const popup = await openPopup(page);
+    const country = popup.locator('#recipient-country');
+    const toggle = popup.locator('#show-country');
+    const block = popup.locator('#addresses');
+    assert.equal(await toggle.isChecked(), false);
+    assert.equal(await country.boundingBox(), null);
+    assert.equal(await country.textContent(), 'Australia');
+    assert.equal(await country.evaluate(node => node.previousElementSibling.className), 'locality');
+    const baseline = await block.boundingBox();
+    await toggle.check();
+    assert.equal(await country.isVisible(), true);
+    const visible = await block.boundingBox();
+    assert.ok(visible.height > baseline.height);
+    await expectNearMm(visible.height - baseline.height, (await country.boundingBox()).height, 0.3);
+    await popup.emulateMedia({ media: 'print' });
+    assert.equal(await country.isVisible(), true);
+    assert.equal(await popup.locator('.toolbar').isVisible(), false);
+    await popup.emulateMedia({ media: 'screen' });
+    await toggle.uncheck();
+    assert.equal(await country.boundingBox(), null);
+    await expectNearMm((await block.boundingBox()).height, baseline.height, 0.3);
+    await popup.locator('#rotation').selectOption('90');
+    await setXY(popup, 30, 40);
+    const rotatedBaseline = await block.boundingBox();
+    await toggle.check();
+    assert.ok((await block.boundingBox()).width > rotatedBaseline.width);
+    await assertXY(popup, 30, 40);
+    await popup.locator('#save-settings').click();
+    const stored = await popup.evaluate(() => localStorage.getItem('ebay-web-assistant:print-settings:v1'));
+    assert.doesNotMatch(stored, /country|Australia/i);
+    await country.click({ button: 'right' });
+    assert.equal(await toggle.isChecked(), false);
+    assert.equal(await country.boundingBox(), null);
+    await expectNearMm((await block.boundingBox()).width, rotatedBaseline.width, 0.3);
+    await assertXY(popup, 30, 40);
+    await toggle.check();
+    await popup.close();
+    const fresh = await openPopup(page, '#primary span:first-child');
+    assert.equal(await fresh.locator('#show-country').isChecked(), false);
+    assert.equal(await fresh.locator('#recipient-country').boundingBox(), null);
+    assert.deepEqual(unexpected, []);
+    const inferred = await fixture(t, { fields: fields.slice(0, -1) });
+    const inferredPopup = await openPopup(inferred.page);
+    await inferredPopup.locator('#show-country').check();
+    assert.equal(await inferredPopup.locator('#recipient-country').textContent(), 'Australia');
+});
 test('foreign, missing or ambiguous address layout safely fails', async t => {
     const first = await fixture(t, { fields: ['Example', '1 Sample Road', 'Sample City', 'California', '90210', 'United States'] });
     await expectAlertWithoutPopup(first.page, '#copy', /Unable to validate/);
+    const explicitForeign = await fixture(t, { fields: ['Example', '1 Sample Road', 'Sample City', 'NSW', '2000', 'New Zealand'] });
+    // A recognizable AU state/postcode pair before an unfamiliar tail is rejected as ambiguous.
+    await expectAlertWithoutPopup(explicitForeign.page, '#copy', /Multiple or ambiguous shipping addresses detected/);
     const second = await fixture(t, { fields: ['Example', '1 Sample Road', 'Sample City', 'NSW', '', 'Australia'] });
     await expectAlertWithoutPopup(second.page, '#copy', /Unable to validate/);
     const third = await fixture(t, { fields: ['Example', '1 Sample Road', 'Sample City', 'NSW'] });
@@ -583,6 +635,15 @@ test('optional code-only unsigned aviation SVG prints with signature line, no re
         assert.equal(await popup.locator('#signing-hand-icon path').count(), 1);
     }
     async function assertDeclarationTextFits() {
+        const bodyLines = await popup.locator('#aviation-declaration tspan').evaluateAll(nodes =>
+            nodes.map(node => [Number(node.getAttribute('y')), node.textContent]));
+        assert.deepEqual(bodyLines, [
+            [78, '*I, the sender, acknowledge that this article may be carried'],
+            [90, 'by air and will be subject to aviation security and clearing'],
+            [102, 'procedures, and I declare that it does not contain any'],
+            [114, 'dangerous or prohibited goods, explosive or incendiary'],
+            [126, 'devices. A false declaration is a criminal offence.'],
+        ]);
         const geometry = await popup.locator('#aviation-declaration svg').evaluate(svg => {
             const viewBox = svg.viewBox.baseVal;
             const out = [...svg.querySelectorAll('text, tspan')].map(node => {

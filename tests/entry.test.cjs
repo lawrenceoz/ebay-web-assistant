@@ -90,14 +90,14 @@ function syntheticEntry({ fields = defaultFields, second = null, phone = '0000 0
 
 function popupHarness(html, { saved } = {}) {
     const ids = ['page', 'addresses', 'dragHandle', 'status', 'paper', 'paper-width', 'paper-height', 'font-size',
-        'rotation', 'layout', 'position-x', 'position-y', 'show-phone', 'phone-number', 'delivery-template', 'delivery-note', 'handling-template', 'handling-label',
+        'rotation', 'layout', 'position-x', 'position-y', 'show-phone', 'phone-number', 'show-country', 'recipient-country', 'delivery-template', 'delivery-note', 'handling-template', 'handling-label',
         'width-control', 'height-control', 'paper-rule', 'local-image', 'local-file',
         'show-sender', 'sender-address', 'sender-label', 'sender-text', 'sender-input', 'save-sender', 'clear-sender', 'sender-cache-status', 'show-aviation', 'aviation-declaration',
         'remove-image', 'save-settings', 'reset-position', 'print'];
     const e = Object.fromEntries(ids.map(id => [id, new Element({ id })]));
     const identifiers = [...html.matchAll(/<div class="ebay-identifier"[^>]*>(.*?)<\/div>/g)].map(match => {
         const element = new Element({ textContent: match[1] });
-        element.matches['.phone-number, .hideable, .forsign, .ebay-identifier'] = element;
+        element.matches['.phone-number, .hideable, .forsign, .ebay-identifier, .country-line'] = element;
         return element;
     });
     const streets = [...html.matchAll(/<div class="street-line">(.*?)<\/div>/g)].map(match => new Element({ textContent: match[1] }));
@@ -113,6 +113,8 @@ function popupHarness(html, { saved } = {}) {
     e['show-aviation'].checked = false; e['aviation-declaration'].hidden = true;
     Object.assign(e['show-phone'], { checked: false, disabled: /id="show-phone"[^>]*disabled/.test(html) });
     e['phone-number'].hidden = true;
+    e['show-country'].checked = false; e['recipient-country'].hidden = true;
+    e['recipient-country'].textContent = html.match(/<div id="recipient-country"[^>]*>(.*?)<\/div>/)[1];
     e.page.style.width = '210mm';
     e.page.style.height = '297mm';
     e.addresses.style.left = '26mm';
@@ -134,7 +136,7 @@ function popupHarness(html, { saved } = {}) {
         // content/font-size changes, rather than treating it as unrotated.
         const fontScale = Number.parseFloat(e.addresses.style.fontSize || '16') / 16;
         const imageHeight = e['local-image'].hidden ? 0 : (e['local-image'].naturalHeight || 0);
-        let width = 205 * fontScale, height = (100 + (['phone-number', 'delivery-note', 'handling-label'].filter(id => !e[id].hidden).length + identifiers.filter(id => !id.hidden).length) * 20) * fontScale + imageHeight + (e['aviation-declaration'].hidden ? 0 : 90);
+        let width = 205 * fontScale, height = (100 + (['phone-number', 'recipient-country', 'delivery-note', 'handling-label'].filter(id => !e[id].hidden).length + identifiers.filter(id => !id.hidden).length) * 20) * fontScale + imageHeight + (e['aviation-declaration'].hidden ? 0 : 90);
         if (e.addresses.style.transform === 'rotate(90deg)') {
             left += (width - height) / 2; top += (height - width) / 2;
             [width, height] = [height, width];
@@ -238,9 +240,46 @@ test('six fields without country retain company and street lines', async () => {
     entry.click(); const html = await entry.html();
     assert.match(html, /Example Co/); assert.match(html, /8 Sample Road/); assert.match(html, /Town, NSW 2000/);
 });
+test('validated recipient country is opt-in, collapses fully, preserves rotation and is never saved', async () => {
+    for (const country of ['Australia', ' aU ', 'AUSTRALIA', null]) {
+        const fields = ['Example Recipient', '8 Sample Road', 'Town', 'NSW', '2000'];
+        if (country !== null) fields.push(country);
+        const entry = syntheticEntry({ fields });
+        assert.equal(entry.click(entry.first).prevented, true);
+        const html = await entry.html();
+        assert.match(html, /<div class="locality">Town, NSW 2000<\/div>\s*<div id="recipient-country" class="country-line" hidden>Australia<\/div>/);
+        const { e, stored } = popupHarness(html);
+        assert.equal(e['show-country'].checked, false);
+        assert.equal(e['recipient-country'].hidden, true);
+        assert.equal(e['recipient-country'].textContent, 'Australia');
+        setXY(e, 30, 35);
+        const baseline = e.addresses.getBoundingClientRect();
+        e['show-country'].checked = true; e['show-country'].fire('change');
+        assert.equal(e['recipient-country'].hidden, false);
+        assert.ok(e.addresses.getBoundingClientRect().width > baseline.width);
+        assertXY(e, 30, 35);
+        e['save-settings'].fire('click');
+        assert.doesNotMatch(JSON.stringify(stored()), /country|Australia/i);
+        const next = popupHarness(html, { saved: JSON.stringify(stored()) }).e;
+        assert.equal(next['show-country'].checked, false);
+        assert.equal(next['recipient-country'].hidden, true);
+        e['recipient-country'].matches['.phone-number, .hideable, .forsign, .ebay-identifier, .country-line'] = e['recipient-country'];
+        const rightClick = event(e['recipient-country']); e.addresses.fire('contextmenu', rightClick);
+        assert.equal(rightClick.prevented, true);
+        assert.equal(e['show-country'].checked, false);
+        assert.equal(e['recipient-country'].hidden, true);
+        assert.equal(e.addresses.getBoundingClientRect().width, baseline.width);
+        assertXY(e, 30, 35);
+        e['show-country'].checked = true; e['show-country'].fire('change');
+        e['show-country'].checked = false; e['show-country'].fire('change');
+        assert.equal(e.addresses.getBoundingClientRect().width, baseline.width);
+        assertXY(e, 30, 35);
+    }
+});
 test('rejects foreign, missing or unfamiliar layouts before consuming event', () => {
     for (const fields of [
         ['Example', '1 Sample Road', 'Sample City', 'California', '90210', 'United States'],
+        ['Example', '1 Sample Road', 'Sample City', 'NSW', '2000', 'New Zealand'],
         ['Example', '1 Sample Road', 'Sample City', 'NSW', '', 'Australia'],
         ['Example', '1 Sample Road', 'Sample City', 'NSW'],
         ['Example', '', 'Sample City', 'NSW', '2000', 'Australia'],
@@ -323,7 +362,7 @@ test('normal centering, right-click hide optional, drag arithmetic, pointer mism
     original(e);
     e.addresses.fire('dblclick', event(new Element())); assert.notEqual(e.addresses.style.left, '26mm');
     e.addresses.fire('dblclick', event(new Element())); near(e.addresses.style.left, 26);
-    const note = new Element(); note.matches['.phone-number, .hideable, .forsign, .ebay-identifier'] = note;
+    const note = new Element(); note.matches['.phone-number, .hideable, .forsign, .ebay-identifier, .country-line'] = note;
     const rightClick = event(note); e.addresses.fire('contextmenu', rightClick);
     assert.equal(note.hidden, true); assert.equal(rightClick.prevented, true);
     e.dragHandle.fire('pointerdown', event(e.dragHandle, { button: 0, pointerId: 4, clientX: 100, clientY: 120 }));
@@ -373,7 +412,7 @@ test('optional phone and predefined wording are explicit per-preview opt-ins, no
     assert.equal(e['delivery-note'].textContent, 'Please ring the bell'); assert.equal(e['delivery-note'].hidden, false);
     e['handling-template'].value = 'no-bend'; e['handling-template'].fire('change');
     assert.equal(e['handling-label'].textContent, 'PLEASE DO NOT BEND'); assert.equal(e['handling-label'].hidden, false);
-    e['delivery-note'].matches['.phone-number, .hideable, .forsign, .ebay-identifier'] = e['delivery-note'];
+    e['delivery-note'].matches['.phone-number, .hideable, .forsign, .ebay-identifier, .country-line'] = e['delivery-note'];
     e.addresses.fire('contextmenu', event(e['delivery-note']));
     assert.equal(e['delivery-template'].value, 'none'); assert.equal(e['delivery-note'].hidden, true);
     for (const payload of ['<img src=x onerror=alert(1)>', '</script>', 'Unicode & 文字', '__proto__', '', 'unknown']) {
@@ -605,6 +644,13 @@ test('unsigned code-only aviation declaration is opt-in and removable without ne
     assert.match(html, /<text[^>]*>Sign here:<\/text>/);
     assert.match(html, /stroke-dasharray="5 2.5"/);
     assert.match(html, /<g id="signing-hand-icon" transform="translate\(342 24\)" fill="black"[^>]*>\s*<path d="M3 36\.8[\s\S]*? Z"\/>/);
+    assert.deepEqual([...html.matchAll(/<tspan x="3" y="(\d+)">([^<]*)<\/tspan>/g)].map(m => [Number(m[1]), m[2]]), [
+        [78, '*I, the sender, acknowledge that this article may be carried'],
+        [90, 'by air and will be subject to aviation security and clearing'],
+        [102, 'procedures, and I declare that it does not contain any'],
+        [114, 'dangerous or prohibited goods, explosive or incendiary'],
+        [126, 'devices. A false declaration is a criminal offence.'],
+    ]);
     const wording = html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
     assert.match(wording, /\*I, the sender, acknowledge that this article may be carried by air and will be subject to aviation security and clearing procedures, and I declare that it does not contain any dangerous or prohibited goods, explosive or incendiary devices\. A false declaration is a criminal offence\./);
     assert.match(wording, /If this declaration is not signed this article cannot be carried by air/);
@@ -615,7 +661,7 @@ test('unsigned code-only aviation declaration is opt-in and removable without ne
     e['show-aviation'].checked = true; e['show-aviation'].fire('change');
     assert.equal(e['aviation-declaration'].hidden, false); assertXY(e, 30, 35);
     e.print.fire('click'); assert.equal(calls.print, 1);
-    e['aviation-declaration'].matches['.phone-number, .hideable, .forsign, .ebay-identifier'] = e['aviation-declaration'];
+    e['aviation-declaration'].matches['.phone-number, .hideable, .forsign, .ebay-identifier, .country-line'] = e['aviation-declaration'];
     const rightClick = event(e['aviation-declaration']); e.addresses.fire('contextmenu', rightClick);
     assert.equal(rightClick.prevented, true); assert.equal(e['show-aviation'].checked, false);
     assert.equal(e['aviation-declaration'].hidden, true); assertXY(e, 30, 35);
