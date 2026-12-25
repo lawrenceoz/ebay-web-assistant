@@ -466,8 +466,16 @@ test('native lazy portal tooltip gains one readable hint; repeated hover, focus 
     await copy.hover(); await waitHint();
     assert.equal(await copy.evaluate(node=>node.parentNode===window.originalCopyParent),true);
     assert.equal(await page.locator('[data-ebay-web-assistant-print],[data-ebay-web-assistant-pair],[data-ebay-web-assistant-break]').count(),0);
-    await page.locator('#primary').evaluate(node=>{node.hidden=true;});
-    await page.waitForFunction(expected=>document.getElementById('copy').title===expected&&document.getElementById('copy-tip')?.textContent===expected,original);
+    // Keep the exact enhanced node so cleanup is verified even if hiding
+    // the address moves the hovered Copy button and native pointerleave
+    // removes its portal. Do not require the tooltip to remain mounted.
+    await page.locator('#primary').evaluate(node=>{
+        window.hiddenAddressTip=document.getElementById('copy-tip');
+        node.hidden=true;
+    });
+    await page.waitForFunction(expected=>document.getElementById('copy').title===expected &&
+        window.hiddenAddressTip?.textContent===expected &&
+        (!document.getElementById('copy-tip') || document.getElementById('copy-tip').textContent===expected),original);
     await expectAlertWithoutPopup(page,'#copy',/not fully visible/);
     await page.locator('#primary').evaluate(node=>{node.hidden=false;});
     const rotated=await openPopup(page,'#primary > span.tooltip__host.clickable:first-child');
