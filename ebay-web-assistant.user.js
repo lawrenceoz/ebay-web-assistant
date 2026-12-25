@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         eBay Web Assistant
 // @namespace    urn:ebay-web-assistant:lawrenceoz
-// @version      1.4.0-rc.10
+// @version      1.4.0-rc.11
 // @description  Local shipping-address print previews for eBay Australia.
 // @author       LawrenceOZ
 // @license      GPL-3.0-only
@@ -222,7 +222,9 @@ input[type=file] { max-width: 250px; }
 #dragHandle { position: absolute; top: -29px; left: 0; padding: 4px 12px; background: #444;
     color: white; border: 0; border-radius: 4px; font: 12px Arial, sans-serif; cursor: grab; touch-action: none; user-select: none; }
 #dragHandle:active { cursor: grabbing; }
-#local-image { display: block; max-width: 64mm; max-height: 24mm; width: auto; height: auto; object-fit: contain; margin: 2mm 0 0 1em; }
+#local-image { position: absolute; top: 10mm; left: 10mm; display: block; max-width: 64mm; max-height: 24mm; object-fit: contain; }
+.optional-mark { display: flex; align-items: center; gap: 0.35em; }
+.optional-mark svg { flex: none; width: 1.4em; height: 1.4em; color: black; }
 #aviation-declaration { width: 64mm; max-width: 100%; margin: 2mm 0 0 1em; color: black; background: white; }
 #aviation-declaration svg { display: block; width: 100%; height: auto; }
 @media print {
@@ -323,7 +325,7 @@ input[type=file] { max-width: 250px; }
                             ]]
                         ]],
                         ["label", {"class": "control", "for": "local-file"}, [
-                            "Optional local image",
+                            "Optional local image (near sender)",
                             ["input", {"id": "local-file", "type": "file", "accept": "image/png,image/jpeg,image/webp"}, []]
                         ]],
                         ["button", {"id": "remove-image", "class": "action", "type": "button", "hidden": ""}, ["Remove image"]]
@@ -356,7 +358,7 @@ input[type=file] { max-width: 250px; }
                     ]]
                 ]]
             ]],
-            ["p", {"class": "help"}, ["Remember settings saves paper, font, layout, deliberate X/Y adjustments, address display preferences and your own sender address in your userscript manager. It never saves buyer details, individual hidden ID rows, delivery/handling choices or local images. Verify recalled settings and sender before printing; check your manager's sync settings. Turn Remember off or clear saved settings to erase the cache. Re-enabling saves the sender text currently shown in the input. Double-click to center, then again to restore; Esc resets. Right-click an optional printed item to hide it. Verify carrier requirements before using the unsigned declaration and sign it yourself only when truthful."]],
+            ["p", {"class": "help"}, ["Remember settings saves paper, font, layout, deliberate X/Y adjustments, address display preferences and your own sender address in your userscript manager. It never saves buyer details, individual hidden ID rows, delivery/handling choices or local images. Verify recalled settings and sender before printing; check your manager's sync settings. Turn Remember off or clear saved settings to erase the cache. Re-enabling saves the sender text currently shown in the input. Double-click to center, then again to restore; Esc resets. Right-click an optional printed item to hide it. Local images stay near the sender, separate from the recipient; an image that cannot fit safely is omitted with a warning. Verify carrier requirements before using the unsigned declaration and sign it yourself only when truthful."]],
             ["p", {"id": "sender-cache-status", "role": "status", "aria-live": "polite"}, ["Remember settings needs userscript-manager storage; printing works without it."]],
             ["p", {"id": "status", "role": "status", "aria-live": "polite"}, []]
         ]],
@@ -367,10 +369,24 @@ input[type=file] { max-width: 250px; }
                     " ",
                     ["span", {"id": "sender-text"}, []]
                 ]],
+                ["img", {"id": "local-image", "alt": "Local print image", "title": "Right-click to remove this image", "hidden": ""}, []],
                 ["div", {"id": "addresses"}, [
                     ["button", {"id": "dragHandle", "type": "button", "tabindex": "-1"}, ["Drag"]],
-                    ["div", {"id": "handling-label", "class": "hideable", "hidden": ""}, []],
-                    ["div", {"id": "delivery-note", "class": "hideable", "hidden": ""}, []],
+                    ["div", {"id": "handling-label", "class": "hideable optional-mark", "hidden": ""}, [
+                        ["svg", {"id": "handling-icon", "viewBox": "0 0 32 32", "aria-hidden": "true", "fill": "none", "stroke": "black", "stroke-width": "2.1", "stroke-linecap": "round", "stroke-linejoin": "round"}, [
+                            ["path", {"d": "M10 5h12v13H10z M10 10h12 M16 5v5"}, []],
+                            ["path", {"d": "M3 14v8l7 6h5v-5l-5-4-2 2-2-3v-4z M29 14v8l-7 6h-5v-5l5-4 2 2 2-3v-4z"}, []]
+                        ]],
+                        ["span", {"id": "handling-text"}, []]
+                    ]],
+                    ["div", {"id": "delivery-note", "class": "hideable optional-mark", "hidden": ""}, [
+                        ["svg", {"id": "delivery-icon", "viewBox": "0 0 32 32", "aria-hidden": "true", "fill": "none", "stroke": "black", "stroke-width": "2.1", "stroke-linecap": "round", "stroke-linejoin": "round"}, [
+                            ["path", {"d": "M3 17l9-5 9 5v9l-9 4-9-4z M3 17l9 5 9-5 M12 22v8"}, []],
+                            ["path", {"fill": "white", "d": "M21 2a7 7 0 0 0-7 7c0 5 7 11 7 11s7-6 7-11a7 7 0 0 0-7-7z"}, []],
+                            ["circle", {"cx": "21", "cy": "9", "r": "2.5"}, []]
+                        ]],
+                        ["span", {"id": "delivery-text"}, []]
+                    ]],
                     ["div", {"id": "recipient-name", "class": "recipient"}, []],
                     ["div", {"id": "phone-number", "class": "phone-number", "hidden": ""}, []],
                     ["div", {"id": "recipient-locality", "class": "locality"}, []],
@@ -402,8 +418,7 @@ input[type=file] { max-width: 250px; }
                                 ["text", {"x": "3", "y": "139", "font-size": "9.8", "font-weight": "bold"}, ["If this declaration is not signed this article cannot be carried by air"]]
                             ]]
                         ]]
-                    ]],
-                    ["img", {"id": "local-image", "class": "forsign", "alt": "Local print image", "hidden": ""}, []]
+                    ]]
                 ]]
             ]]
         ]]
@@ -500,7 +515,7 @@ input[type=file] { max-width: 250px; }
         const status = $('status');
         let width = 210, height = 297, rotation = 0, startX = 0, startY = 0;
         let startOrigin = null;
-        let centered = false, dragging = false, imageUrl = null, savedCalibrations = [];
+        let centered = false, dragging = false, imageUrl = null, imageReady = false, savedCalibrations = [];
         const round = n => Math.round(n * 10) / 10;
         const valid = (n, min, max) => Number.isFinite(n) && n >= min && n <= max;
         const validPreset = value => value === 'general' || value === 'original';
@@ -560,19 +575,62 @@ input[type=file] { max-width: 250px; }
             // Allow for sub-pixel millimetre rounding; ignore the drag handle.
             return b.left < p.left - 1 || b.right > p.right + 1 || b.top < p.top - 1 || b.bottom > p.bottom + 1;
         }
+        // Optional image occupies only the safe top-left paper region. Its
+        // position is independent of the recipient and never changes X/Y.
+        function layoutImage() {
+            const img = $('local-image');
+            if (!imageReady) {
+                img.hidden = true;
+                return imageUrl ? 'Local image is loading. Wait before printing or remove the image.' : '';
+            }
+            const p = page.getBoundingClientRect(), b = block.getBoundingClientRect(), sender = $('sender-address');
+            const margin = 10, gap = 2, x = margin;
+            const y = sender.hidden ? margin : Math.max(margin, pxToMm(sender.getBoundingClientRect().bottom - p.top) + gap);
+            const desiredWidth = img.naturalWidth * 25.4 / 96, desiredHeight = img.naturalHeight * 25.4 / 96;
+            const roomWidth = Math.max(0, Math.min(64, width - margin - x));
+            const roomHeight = Math.max(0, Math.min(24, height - margin - y));
+            const fit = (w, h) => Math.max(0, Math.min(1, w / desiredWidth, h / desiredHeight));
+            let scale = fit(roomWidth, roomHeight);
+            // Keep a gap from the transformed recipient bounding box. If the
+            // desired rectangle intersects, use the better fit above or left
+            // of it; never cross it or move the recipient to fit an image.
+            const obstacle = { left: pxToMm(b.left - p.left) - gap, top: pxToMm(b.top - p.top) - gap,
+                right: pxToMm(b.right - p.left) + gap, bottom: pxToMm(b.bottom - p.top) + gap };
+            if (x < obstacle.right && y < obstacle.bottom &&
+                x + desiredWidth * scale > obstacle.left && y + desiredHeight * scale > obstacle.top) {
+                scale = Math.max(fit(Math.min(roomWidth, obstacle.left - x), roomHeight),
+                    fit(roomWidth, Math.min(roomHeight, obstacle.top - y)));
+            }
+            // A user-supplied tiny image need not be enlarged, but do not
+            // silently reduce a normal image to an unusably small sliver.
+            const minimum = Math.min(8, Math.max(desiredWidth, desiredHeight));
+            if (!Number.isFinite(scale) || scale <= 0 || Math.max(desiredWidth, desiredHeight) * scale + 0.001 < minimum) {
+                img.hidden = true;
+                return 'Local image cannot fit safely near the sender; it is omitted. Adjust recipient position, sender text, or paper size, or remove the image.';
+            }
+            img.style.left = x + 'mm';
+            img.style.top = y + 'mm';
+            img.style.width = desiredWidth * scale + 'mm';
+            img.style.height = desiredHeight * scale + 'mm';
+            img.hidden = false;
+            return '';
+        }
         function geometryWarning() {
-            if (isOffPage()) return 'Some content extends outside the selected paper. Adjust position, font, or orientation before printing.';
+            const imageWarning = layoutImage();
+            const warnings = [];
+            if (isOffPage()) warnings.push('Some content extends outside the selected paper. Adjust position, font, or orientation before printing.');
             const sender = $('sender-address');
             if (!sender.hidden) {
                 const p = page.getBoundingClientRect(), s = sender.getBoundingClientRect(), b = block.getBoundingClientRect();
                 if (s.left < p.left - 1 || s.right > p.right + 1 || s.top < p.top - 1 || s.bottom > p.bottom + 1) {
-                    return 'Sender address extends outside the selected paper. Review the text or paper size before printing.';
+                    warnings.push('Sender address extends outside the selected paper. Review the text or paper size before printing.');
                 }
                 if (s.left < b.right && s.right > b.left && s.top < b.bottom && s.bottom > b.top) {
-                    return 'Sender and recipient addresses overlap. Adjust recipient position or paper size before printing.';
+                    warnings.push('Sender and recipient addresses overlap. Adjust recipient position or paper size before printing.');
                 }
             }
-            return '';
+            if (imageWarning) warnings.push(imageWarning);
+            return warnings.join(' ');
         }
         function checkBounds() {
             const warning = geometryWarning();
@@ -669,7 +727,7 @@ input[type=file] { max-width: 250px; }
             if (!Object.hasOwn(templates, select.value)) select.value = 'none';
             const wording = templates[select.value];
             preservePlacement(() => {
-                target.textContent = wording;
+                $(targetId === 'handling-label' ? 'handling-text' : 'delivery-text').textContent = wording;
                 target.hidden = !wording;
             });
         }
@@ -697,6 +755,7 @@ input[type=file] { max-width: 250px; }
             $('sender-text').textContent = senderText;
             sender.hidden = !show || !senderText;
             if (show && text === null) {
+                layoutImage();
                 message('Sender address: use at most 6 lines, 100 characters per line and 420 characters total.', true);
                 return false;
             }
@@ -720,14 +779,14 @@ input[type=file] { max-width: 250px; }
 
         function removeImage() {
             const img = $('local-image');
-            preservePlacement(() => {
-                img.hidden = true;
-                img.removeAttribute('src');
-            });
+            imageReady = false;
+            img.hidden = true;
+            img.removeAttribute('src');
             if (imageUrl) URL.revokeObjectURL(imageUrl);
             imageUrl = null;
             $('local-file').value = '';
             $('remove-image').hidden = true;
+            checkBounds();
         }
         $('local-file').addEventListener('change', () => {
             const file = $('local-file').files[0];
@@ -739,26 +798,31 @@ input[type=file] { max-width: 250px; }
             }
             // Read only the selected local file; it is never uploaded or saved.
             const img = $('local-image');
-            // Hide the old image before changing its intrinsic dimensions.
-            // In rotated mode that dimension change would otherwise move
-            // the visible address box before the new image's load event.
-            preservePlacement(() => { img.hidden = true; img.removeAttribute('src'); });
+            // Hide the old image while loading, independent of the recipient.
+            imageReady = false;
+            img.hidden = true;
+            img.removeAttribute('src');
+            checkBounds();
             const previous = imageUrl;
             if (previous) URL.revokeObjectURL(previous);
             const chosen = URL.createObjectURL(file);
             imageUrl = chosen;
+            $('remove-image').hidden = false;
+            checkBounds();
             img.onload = () => {
                 if (imageUrl !== chosen) return;
                 if (!img.naturalWidth || !img.naturalHeight || img.naturalWidth > 4096 || img.naturalHeight > 4096) {
                     removeImage(); message('Image dimensions must be at most 4096 × 4096 pixels.', true); return;
                 }
-                preservePlacement(() => { img.hidden = false; });
+                imageReady = true;
                 $('remove-image').hidden = false;
+                checkBounds();
             };
             img.onerror = () => { if (imageUrl === chosen) { removeImage(); message('The selected image could not be opened.', true); } };
             img.src = chosen;
         });
         $('remove-image').addEventListener('click', removeImage);
+        $('local-image').addEventListener('contextmenu', event => { event.preventDefault(); removeImage(); });
         window.addEventListener('pagehide', () => { if (imageUrl) URL.revokeObjectURL(imageUrl); });
         block.addEventListener('dblclick', event => {
             if (event.target?.nodeType === 1 && event.target.closest('#dragHandle')) return;
@@ -799,8 +863,7 @@ input[type=file] { max-width: 250px; }
             const optional = event.target.closest('.phone-number, .hideable, .forsign, .ebay-identifier, .country-line');
             if (!optional) return;
             event.preventDefault();
-            if (optional.id === 'local-image') removeImage();
-            else if (optional.id === 'aviation-declaration') {
+            if (optional.id === 'aviation-declaration') {
                 $('show-aviation').checked = false;
                 applyAviation();
             } else if (optional.id === 'delivery-note') {
@@ -825,6 +888,7 @@ input[type=file] { max-width: 250px; }
         $('calibration-state').addEventListener('change', applyCalibrations);
         $('reset-position').addEventListener('click', restore);
         $('print').addEventListener('click', () => {
+            if (imageUrl && !imageReady) { message('Local image is loading. Wait before printing or remove the image.', true); return; }
             const position = typedPosition();
             if (!position || !applyPaper({ reset: false }) || !applySender()) return;
             moveToVisible(position.x, position.y);

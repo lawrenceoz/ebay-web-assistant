@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0-rc.11 — experimental preview candidate
+
+- Place the optional local image in the top-left sender region, below the sender when enabled and nonempty, otherwise at the 10 mm safe inset. Preserve aspect ratio, limit size to available paper and recipient space, and warn/omit when fitting safely is impossible. Images remain temporary and independent of recipient orientation and declaration.
+- Add original high-contrast code-drawn parcel/location and careful-handling pictograms before selected delivery and handling text. Right-click continues to collapse the full optional row.
+- Extend synthetic entry-point and browser/PDF geometry tests without changing the native Copy tooltip, permanent about:blank preview or manager cache boundary.
+
 ## 1.4.0-rc.10 — experimental preview candidate
 
 - Remove the separate page-level Print preview button, flex-break and wrapper styling in response to hover flicker and unwanted positioning. Keep the original Copy and address-area double-clicks; ordinary Copy single click remains native.
