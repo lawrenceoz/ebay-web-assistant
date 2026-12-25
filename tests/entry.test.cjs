@@ -39,226 +39,216 @@ class EventTarget {
     }
     dispatchEvent(event) { this.fire(event.type, event); return !event.defaultPrevented; }
 }
-class Element extends EventTarget {
-    constructor({ id = '', textContent = '', value = '', hidden = false } = {}) {
-        super();
-        Object.assign(this, { id, textContent, value, hidden, style: {}, dataset: {}, matches: {}, lists: {}, files: [], pointer: null, isConnected: true, nodeType: 1, adjacent: [] });
+class Node extends EventTarget {
+    constructor() { super(); this.childNodes = []; this.parentNode = null; this.ownerDocument = null; }
+    appendChild(node) { return this.insertBefore(node, null); }
+    insertBefore(node, reference) {
+        if (!(this instanceof Node) || !(node instanceof Node)) throw new TypeError('unbranded node');
+        if (node.parentNode) node.remove();
+        const index = reference === null ? this.childNodes.length : this.childNodes.indexOf(reference);
+        if (index < 0) throw new Error('unknown child');
+        this.childNodes.splice(index, 0, node); node.parentNode = this; node.isConnected = this.isConnected !== false;
+        if (this.tagName === 'select' && node.tagName === 'option' && (!this.value || node.selected)) this.value = node.value;
+        return node;
     }
-    closest(selector) { return this.matches[selector] || null; }
-    querySelectorAll(selector) { return this.lists[selector] || []; }
+    get firstChild() { return this.childNodes[0] || null; }
+    get nextSibling() { return this.parentNode?.childNodes[this.parentNode.childNodes.indexOf(this)+1] || null; }
+    removeChild(node) { if(node.parentNode!==this)throw new Error('not original child'); node.remove(); return node; }
+    get previousElementSibling() { return this.parentNode?.childNodes.slice(0, this.parentNode.childNodes.indexOf(this)).filter(n => n.nodeType === 1).at(-1) || null; }
+    remove() {
+        if (this.parentNode) { const siblings = this.parentNode.childNodes; siblings.splice(siblings.indexOf(this), 1); }
+        this.parentNode = null; this.isConnected = false;
+    }
+}
+class TextNode extends Node {
+    constructor(value) { super(); this.nodeType = 3; this.textContent = String(value); }
+}
+class Element extends Node {
+    constructor({ id = '', textContent = '', value = '', hidden = false, tag = 'div' } = {}) {
+        super();
+        Object.assign(this, { id, _text: textContent, value, hidden, tagName: tag, attributes: {}, style: {}, dataset: {}, matches: {}, lists: {}, files: [], pointer: null, isConnected: true, nodeType: 1, adjacent: [] });
+    }
+    get textContent() { return this._text + this.childNodes.map(node => node.textContent).join(''); }
+    set textContent(value) { this._text = String(value); for (const node of [...this.childNodes]) node.remove(); }
+    get className() { return this.attributes.class || ''; }
+    get parentElement() { return this.parentNode instanceof Element ? this.parentNode : null; }
+    matchesSelector(selector) {
+        if (selector.startsWith('.')) return this.className.split(/\s+/).includes(selector.slice(1));
+        const attr = /^\[([^=\]]+)\]$/.exec(selector);
+        if (attr) return this.getAttribute(attr[1]) !== null;
+        return false;
+    }
+    closest(selector) {
+        if (this.matches[selector]) return this.matches[selector];
+        if (selector.split(', ').some(part => this.matchesSelector(part))) return this;
+        return this.parentElement?.closest(selector) || null;
+    }
+    querySelectorAll(selector) {
+        if (Object.hasOwn(this.lists, selector)) return this.lists[selector];
+        return this.childNodes.flatMap(node => node instanceof Element ? [...(node.matchesSelector(selector) ? [node] : []), ...node.querySelectorAll(selector)] : []);
+    }
     querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
     getAttribute(name) {
         if (!(this instanceof Element)) throw new TypeError('unbranded element');
         if (name === 'data-sender-ready') return this.dataset.senderReady ?? null;
-        return this[name] ?? null;
+        return this.attributes[name] ?? null;
     }
-    setAttribute(name, value) { this[name] = String(value); }
-    removeAttribute(name) { delete this[name]; }
+    setAttribute(name, value) {
+        value = String(value); this.attributes[name] = value;
+        if (['id','type','value','title','src'].includes(name)) this[name] = value;
+        if (['checked','hidden','disabled','selected'].includes(name)) this[name] = true;
+        if (name.startsWith('data-')) this.dataset[name.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = value;
+    }
+    removeAttribute(name) { delete this.attributes[name]; delete this[name]; }
     getClientRects() { return this.isConnected && !this.hidden ? [{}] : []; }
-    insertAdjacentElement(position, element) { assert.equal(position, 'afterend'); this.adjacent.push(element); element.isConnected = true; element.previousElementSibling = this; }
-    remove() { this.isConnected = false; }
+    insertAdjacentElement(position, element) { assert.equal(position, 'afterend'); this.parentNode.insertBefore(element, this.parentNode.childNodes[this.parentNode.childNodes.indexOf(this) + 1] || null); }
     setPointerCapture(id) { this.pointer = id; }
     hasPointerCapture(id) { return this.pointer === id; }
     releasePointerCapture() { this.pointer = null; }
+    getBoundingClientRect() { return this.ownerDocument?.geometry(this) || {left:0,top:0,width:0,height:0,right:0,bottom:0}; }
+    get offsetWidth() { return this.getBoundingClientRect().width; }
 }
 class SyntheticDocument extends EventTarget {
     #url = 'about:blank';
     #view = null;
-    #root = new Element();
-    constructor(url = 'about:blank', view = null) { super(); this.#url = url; this.#view = view; }
+    #root;
+    #head;
+    #body;
+    constructor(url = 'about:blank', view = null) {
+        super(); this.#url = url; this.#view = view;
+        this.#root = this.createElement('html'); this.#head = this.createElement('head'); this.#body = this.createElement('body');
+        this.#root.appendChild(this.#head); this.#root.appendChild(this.#body);
+        this.adoptedStyleSheets = [];
+    }
     get URL() { return this.#url; }
     set URL(value) { this.#url = value; }
     get defaultView() { return this.#view; }
     set defaultView(value) { this.#view = value; }
     get documentElement() { return this.#root; }
+    replaceRoot() { this.#root = this.createElement('html'); }
+    get head() { return this.#head; }
+    get body() { return this.#body; }
+    createElement(tag) {
+        if (!(this instanceof SyntheticDocument)) throw new TypeError('unbranded document');
+        const el = new Element({tag}); el.ownerDocument = this; return el;
+    }
+    createElementNS(ns, tag) { return this.createElement(tag); }
+    createTextNode(text) { if (!(this instanceof SyntheticDocument)) throw new TypeError('unbranded document'); return new TextNode(text); }
     getElementById(id) {
         if (!(this instanceof SyntheticDocument)) throw new TypeError('unbranded document');
-        return this.elements?.[id] || null;
+        function find(node) {
+            if (node instanceof Element && node.id === id) return node;
+            for (const child of node.childNodes) { const found = find(child); if (found) return found; }
+            return null;
+        }
+        return find(this.#root);
     }
     createEvent() {
         if (!(this instanceof SyntheticDocument)) throw new TypeError('unbranded document');
         return new SyntheticEvent('');
     }
+    geometry(el) {
+        const scale = 3.78, mm = input => Number.parseFloat(input || '0');
+        const e = id => this.getElementById(id);
+        const rect = (left,top,width,height) => ({left,top,width,height,right:left+width,bottom:top+height});
+        if (el.id === 'page') return rect(0,0,mm(el.style.width || '210mm')*scale,mm(el.style.height || '297mm')*scale);
+        if (el.id === 'sender-address') return rect(10*scale,10*scale,120,14*e('sender-text').textContent.split('\n').length);
+        if (el.id === 'addresses') {
+            let left = mm(el.style.left || '26mm')*scale, top = mm(el.style.top || '120mm')*scale;
+            const fontScale = Number.parseFloat(el.style.fontSize || '16') / 16;
+            const image = e('local-image'), imageHeight = image?.hidden ? 0 : (image?.naturalHeight || 0);
+            let width = 205*fontScale, height = (100 + (['phone-number','recipient-country','delivery-note','handling-label'].filter(id=>!e(id)?.hidden).length + el.querySelectorAll('.ebay-identifier').filter(row=>!row.hidden).length)*20)*fontScale + imageHeight + (e('aviation-declaration')?.hidden ? 0 : 90);
+            if (el.style.transform === 'rotate(90deg)') { left += (width-height)/2; top += (height-width)/2; [width,height]=[height,width]; }
+            return rect(left,top,width,height);
+        }
+        return rect(0,0,0,0);
+    }
 }
-function event(target, options = {}) {
-    return new SyntheticEvent('', { target, ...options });
+class SyntheticStyleSheet { replaceSync(css) { this.css = css; } }
+function event(target, options = {}) { return new SyntheticEvent('', {target,...options}); }
+const CACHE_KEY = 'ebay-web-assistant:remembered-settings:v2';
+const fixturesByHTML = new Map();
+function escapeText(value) { return String(value).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function serialize(node) {
+    if (node.nodeType === 3) return escapeText(node.textContent);
+    const attrs = Object.entries(node.attributes).filter(([k])=>!['hidden','disabled','checked','selected'].includes(k));
+    const suffix = attrs.map(([k,v])=>' '+k+'="'+escapeText(v)+'"').join('') + ['hidden','disabled','checked','selected'].filter(k=>node[k]).map(k=>' '+k).join('');
+    const open='<'+node.tagName+suffix+'>';
+    if (['meta','input','img','br','hr'].includes(node.tagName)) return open;
+    return open+escapeText(node._text)+node.childNodes.map(serialize).join('')+'</'+node.tagName+'>';
 }
-function syntheticEntry({ fields = defaultFields, second = null, phone = '0000 000 000', blocked = false, throwOnOpen = false, gmStore = null, nativeDOMUnavailable = false, popupFailure = null, noCopy = false, hiddenAddress = false } = {}) {
-    const document = new SyntheticDocument('https://www.ebay.com.au/mesh/ord/details?fixture=1'), first = new Element(), copy = new Element(), unrelated = new Element();
+function syntheticEntry({ fields = defaultFields, second = null, phone = '0000 000 000', blocked = false, throwOnOpen = false, gmStore = null, saved, nativeDOMUnavailable = false, popupFailure = null, noCopy = false, hiddenAddress = false } = {}) {
+    const document = new SyntheticDocument('https://www.ebay.com.au/mesh/ord/details?fixture=1'), first = document.createElement('div'), copy = document.createElement('button'), unrelated = document.createElement('button');
     document.lists = {}; document.querySelectorAll = selector => document.lists[selector] || [];
     const selector = '.tooltip__host.clickable', copySelector = 'button[aria-label="Copy address to clipboard."]';
-    const createArea = list => {
-        const area = new Element();
-        area.lists[selector] = list.map(textContent => new Element({ textContent }));
-        area.matches['.address'] = area;
-        return area;
-    };
-    Object.assign(first, createArea(fields));
-    first.matches['.address'] = first;
-    const areas = [first, ...(second ? [createArea(second)] : [])];
-    document.lists['.address'] = areas;
-    if (hiddenAddress) for (const area of areas) area.hidden = true;
-    document.lists[copySelector] = noCopy ? [] : [copy];
-    document.body = new Element(); document.createElement = () => new Element();
-    document.lists['.phone.ship-itm ' + selector] = phone ? [new Element({ textContent: phone })] : [];
-    copy.matches[copySelector] = copy;
-    const calls = { alerts: [], created: [], revoked: [], opened: [], navigated: [], closed: 0, observers: [], intervals: [], cleared: [], gm: [] };
-    const popup = new EventTarget();
-    Object.assign(popup, {
-        closed: popupFailure === 'closed', opener: null,
-        location: { href: 'about:blank', replace(url) {
-            calls.navigated.push({ url, opener: popup.opener });
-            if (popupFailure === 'navigation') throw new Error('synthetic navigation failure');
-            this.href = url;
-        } },
-        close() { calls.closed++; this.closed = true; }
+    const createArea = list => { const area=document.createElement('div'); area.lists[selector]=list.map(textContent=>new Element({ textContent })); area.matches['.address']=area; return area; };
+    Object.assign(first, createArea(fields)); first.matches['.address']=first;
+    const areas = [first,...(second?[createArea(second)]:[])];
+    document.lists['.address']=areas;
+    if(hiddenAddress) for(const area of areas)area.hidden=true;
+    document.lists[copySelector]=noCopy?[]:[copy]; document.body.appendChild(copy);
+    document.lists['.phone.ship-itm '+selector]=phone?[new Element({textContent:phone})]:[];
+    copy.matches[copySelector]=copy;
+    const calls={alerts:[],created:[],revoked:[],opened:[],navigated:[],closed:0,observers:[],intervals:[],cleared:[],gm:[],print:0,confirm:0};
+    const popup=new EventTarget();
+    let legacyStored = saved ? (typeof saved==='string'?saved:JSON.stringify(saved)) : null;
+    Object.assign(popup,{
+        closed:popupFailure==='closed',opener:null,Element,CSSStyleSheet:SyntheticStyleSheet,
+        location:{href:'about:blank',replace(url){calls.navigated.push(url);throw new Error('preview must not navigate');}},
+        close(){calls.closed++;this.closed=true;},
+        getComputedStyle(el){return {position:popupFailure==='styles'?'static':'relative',visibility:'visible',left:parseFloat(el.style.left||'26')*3.78+'px',top:parseFloat(el.style.top||'120')*3.78+'px'};},
+        URL:{createObjectURL(file){calls.created.push(file);return 'blob:local-file';},revokeObjectURL(url){calls.revoked.push(url);}},
+        print(){calls.print++;},confirm(){calls.confirm++;return true;},
+        localStorage:{getItem(){return legacyStored;},setItem(){assert.fail('must never write page-origin settings');},removeItem(key){assert.equal(key,'ebay-web-assistant:print-settings:v1');legacyStored=null;}}
     });
-    let popupDoc = new SyntheticDocument(popupFailure === 'wrong-document' ? 'https://example.invalid/' : 'about:blank', popup);
-    Object.defineProperty(popup, 'document', { configurable: true,
-        get() { return popupDoc; },
-        set(doc) {
-            popupDoc = doc;
-            if (doc instanceof SyntheticDocument) {
-                const prior = doc.defaultView;
-                if (prior?.handlers) popup.handlers = prior.handlers;
-                popup.localStorage = prior?.localStorage;
-                doc.defaultView = popup;
-            }
-        }
-    });
-    if (popupFailure === 'fake-handle') popupDoc = { URL: 'about:blank', defaultView: popup };
-
-    if (popupFailure === 'inaccessible') Object.defineProperty(popup, 'document', { get() { throw new Error('synthetic inaccessible handle'); } });
-    function openFrom(owner, route, url, target, options) {
-        calls.opened.push({ route, url, target, options, receiver: owner });
-        if (throwOnOpen) throw new Error('synthetic open failure');
-        if (blocked) return null;
-        if (popupFailure === 'same-window') return owner;
-        popup.opener = popupFailure === 'unowned' ? {} : owner;
+    let popupDoc=new SyntheticDocument(popupFailure==='wrong-document'?'https://example.invalid/':'about:blank',popup);
+    Object.defineProperty(popup,'document',{configurable:true,get(){return popupDoc;},set(doc){popupDoc=doc;if(doc instanceof SyntheticDocument)doc.defaultView=popup;}});
+    if(popupFailure==='fake-handle')popupDoc={URL:'about:blank',defaultView:popup};
+    if(popupFailure==='inaccessible')Object.defineProperty(popup,'document',{get(){throw new Error('synthetic inaccessible handle');}});
+    const window={document,open(url,target,options){
+        calls.opened.push({route:'ordinary',url,target,options,receiver:this});
+        if(throwOnOpen)throw new Error('synthetic open failure');
+        if(blocked)return null;
+        if(popupFailure==='same-window')return this;
+        popup.opener=popupFailure==='unowned'?{}:this;
         return popup;
-    }
-    const window = { document, open(url, target, options) { return openFrom(this, 'ordinary', url, target, options); } };
-    document.defaultView = window;
-    if (popupFailure === 'detach') {
-        Object.defineProperty(popup, 'opener', { get() { return window; }, set() {} });
-    }
-
-    const sandbox = {
-        document, window, Element, Document: nativeDOMUnavailable ? undefined : SyntheticDocument, Event: SyntheticEvent, EventTarget, Blob, crypto: webcrypto, Object, Set, Array, Number, String,
-        alert: text => calls.alerts.push(text),
-        URL: {
-            createObjectURL(blob) { calls.created.push(blob); return 'blob:synthetic-' + calls.created.length; },
-            revokeObjectURL(url) { calls.revoked.push(url); }
-        },
-        getComputedStyle() { return { visibility: 'visible' }; },
-        MutationObserver: class { constructor(cb) { calls.observers.push(cb); } observe() {} },
-        setTimeout(fn) { fn(); return 1; },
-        setInterval(fn, wait) { calls.intervals.push({ fn, wait }); return calls.intervals.length; },
-        clearInterval(id) { calls.cleared.push(id); }
+    }};
+    document.defaultView=window;
+    if(popupFailure==='detach')Object.defineProperty(popup,'opener',{get(){return window;},set(){}});
+    const sandbox={document,window,Element,Node,Document:nativeDOMUnavailable?undefined:SyntheticDocument,Event:SyntheticEvent,EventTarget,Blob,crypto:webcrypto,Object,Set,Array,Number,String,
+      alert:text=>calls.alerts.push(text),
+      URL:{createObjectURL(){assert.fail('must not create preview Blob');},revokeObjectURL(){assert.fail('must not revoke preview Blob');}},
+      getComputedStyle(){return {visibility:'visible'};},
+      MutationObserver:class{constructor(cb){calls.observers.push(cb);}observe(){}},
+      setTimeout(fn){fn();return 1;},setInterval(fn,wait){calls.intervals.push({fn,wait});return calls.intervals.length;},clearInterval(id){calls.cleared.push(id);}
     };
-    if (gmStore) {
-        sandbox.GM_getValue = (key, fallback) => { calls.gm.push(['get', key]); return gmStore.has(key) ? gmStore.get(key) : fallback; };
-        sandbox.GM_setValue = (key, value) => { calls.gm.push(['set', key, value]); gmStore.set(key, value); };
-        sandbox.GM_deleteValue = key => { calls.gm.push(['delete', key]); gmStore.delete(key); };
+    if(gmStore){
+      sandbox.GM_getValue=(key,fallback)=>{calls.gm.push(['get',key]);return gmStore.has(key)?gmStore.get(key):fallback;};
+      sandbox.GM_setValue=(key,value)=>{calls.gm.push(['set',key,value]);gmStore.set(key,value);};
+      sandbox.GM_deleteValue=key=>{calls.gm.push(['delete',key]);gmStore.delete(key);};
     }
-    // Execute the exact shipped entry point, not an extracted/reimplemented parser.
-    vm.runInNewContext(source, sandbox, { filename: 'ebay-web-assistant.user.js' });
-    function click(target = copy, type = 'dblclick', trusted = true) {
-        const e = event(target, { isTrusted: trusted }); document.fire(type, e); return e;
+    // Every integration test runs the exact shipped entry AND DOM builder/controller.
+    vm.runInNewContext(source,sandbox,{filename:'ebay-web-assistant.user.js'});
+    let copyMode=true;
+    function click(target=copy,type='dblclick',trusted=true){copyMode=Boolean(target.closest(copySelector));const e=event(target,{isTrusted:trusted});document.fire(type,e);return e;}
+    function state(){
+        const ids=['page','addresses','dragHandle','status','paper','paper-width','paper-height','font-size','rotation','layout','position-x','position-y','show-phone','phone-number','show-id','show-country','recipient-country','delivery-template','delivery-note','handling-template','handling-label','width-control','height-control','paper-rule','local-image','local-file','show-sender','sender-address','sender-label','sender-text','sender-input','remember-settings','clear-settings','calibration-state','sender-cache-status','show-aviation','aviation-declaration','remove-image','reset-position','print'];
+        const e=Object.fromEntries(ids.map(id=>[id,popupDoc.getElementById(id)]));
+        return {e,window:popup,document:popupDoc,calls,identifiers:e.addresses.querySelectorAll('.ebay-identifier'),streets:e.addresses.querySelectorAll('.street-line'),recipient:popupDoc.getElementById('recipient-name'),gm:gmStore,stored:()=>JSON.parse(JSON.stringify(gmStore?.get(CACHE_KEY)||{}))};
     }
-    return { calls, popup, click, copy, first, areas, unrelated, document, copySelector, async html() { return calls.created.at(-1).text(); } };
+    return {calls,popup,click,copy,first,areas,unrelated,document,copySelector,state,async html(){
+        const html=serialize(popupDoc.documentElement);
+        const rendered=html+'<style>'+popupDoc.adoptedStyleSheets.map(sheet=>sheet.css).join('\n')+'</style>';
+        fixturesByHTML.set(rendered,{fields,second,phone,copyMode});return rendered;
+    }};
 }
-
-const CACHE_KEY = 'ebay-web-assistant:remembered-settings:v2';
-function popupHarness(html, { saved, remember = false, gmStore = null, bind = true } = {}) {
-    const ids = ['page', 'addresses', 'dragHandle', 'status', 'paper', 'paper-width', 'paper-height', 'font-size',
-        'rotation', 'layout', 'position-x', 'position-y', 'show-phone', 'phone-number', 'show-id', 'show-country', 'recipient-country', 'delivery-template', 'delivery-note', 'handling-template', 'handling-label',
-        'width-control', 'height-control', 'paper-rule', 'local-image', 'local-file',
-        'show-sender', 'sender-address', 'sender-label', 'sender-text', 'sender-input', 'remember-settings', 'clear-settings', 'calibration-state', 'sender-cache-status', 'show-aviation', 'aviation-declaration',
-        'remove-image', 'reset-position', 'print'];
-    const e = Object.fromEntries(ids.map(id => [id, new Element({ id })]));
-    const identifiers = [...html.matchAll(/<div class="ebay-identifier"[^>]*>(.*?)<\/div>/g)].map(match => {
-        const element = new Element({ textContent: match[1] });
-        element.matches['.phone-number, .hideable, .forsign, .ebay-identifier, .country-line'] = element;
-        return element;
-    });
-    e.addresses.lists['.ebay-identifier'] = identifiers;
-    const streets = [...html.matchAll(/<div class="street-line">(.*?)<\/div>/g)].map(match => new Element({ textContent: match[1] }));
-    const recipient = new Element({ textContent: html.match(/<div class="recipient">(.*?)<\/div>/)[1] });
-    Object.assign(e['paper'], { value: 'A4' });
-    Object.assign(e['paper-width'], { value: '210' });
-    Object.assign(e['paper-height'], { value: '297' });
-    Object.assign(e['font-size'], { value: '16' });
-    Object.assign(e.layout, { value: 'original' });
-    e['show-sender'].checked = true; e['sender-address'].hidden = true;
-    e['sender-label'].textContent = html.match(/<strong id="sender-label">(.*?)<\/strong>/)[1];
-    e['remember-settings'].checked = true; e['remember-settings'].disabled = e['clear-settings'].disabled = true;
-    e['calibration-state'].value = '[]';
-    e['show-id'].checked = true; e['show-id'].disabled = identifiers.length === 0;
-    e['show-aviation'].checked = false; e['aviation-declaration'].hidden = true;
-    Object.assign(e['show-phone'], { checked: false, disabled: /id="show-phone"[^>]*disabled/.test(html) });
-    e['phone-number'].hidden = true;
-    e['show-country'].checked = false; e['recipient-country'].hidden = true;
-    e['recipient-country'].textContent = html.match(/<div id="recipient-country"[^>]*>(.*?)<\/div>/)[1];
-    e.page.style.width = '210mm';
-    e.page.style.height = '297mm';
-    e.addresses.style.left = '26mm';
-    e.addresses.style.top = '120mm';
-    e.page.dataset.initialRotation = html.match(/data-initial-rotation="(\d+)"/)[1];
-    e['local-image'].hidden = true;
-    const scale = 3.78;
-    const mm = input => Number.parseFloat(input || '0');
-    Object.defineProperty(e.page, 'offsetWidth', { get() { return mm(e.page.style.width) * scale; } });
-    e.page.getBoundingClientRect = () => ({ top: 0, left: 0, width: mm(e.page.style.width) * scale, height: mm(e.page.style.height) * scale,
-        right: mm(e.page.style.width) * scale, bottom: mm(e.page.style.height) * scale });
-    e['sender-address'].getBoundingClientRect = () => {
-        const left = 10 * scale, top = 10 * scale, width = 120, height = 14 * e['sender-text'].textContent.split('\n').length;
-        return { left, top, width, height, right: left + width, bottom: top + height };
-    };
-    e.addresses.getBoundingClientRect = () => {
-        let left = mm(e.addresses.style.left) * scale, top = mm(e.addresses.style.top) * scale;
-        // Approximate the dynamic rotated bounding box, including optional
-        // content/font-size changes, rather than treating it as unrotated.
-        const fontScale = Number.parseFloat(e.addresses.style.fontSize || '16') / 16;
-        const imageHeight = e['local-image'].hidden ? 0 : (e['local-image'].naturalHeight || 0);
-        let width = 205 * fontScale, height = (100 + (['phone-number', 'recipient-country', 'delivery-note', 'handling-label'].filter(id => !e[id].hidden).length + identifiers.filter(id => !id.hidden).length) * 20) * fontScale + imageHeight + (e['aviation-declaration'].hidden ? 0 : 90);
-        if (e.addresses.style.transform === 'rotate(90deg)') {
-            left += (width - height) / 2; top += (height - width) / 2;
-            [width, height] = [height, width];
-        }
-        return { left, top, width, height, right: left + width, bottom: top + height };
-    };
-    const window = new EventTarget(), document = new SyntheticDocument('blob:synthetic-1', window);
-    document.elements = e;
-    const calls = { print: 0, confirm: 0, created: [], revoked: [] };
-    window.print = () => calls.print++;
-    window.confirm = () => { calls.confirm++; return true; };
-    const asNew = saved && typeof saved === 'object' && typeof saved.remember === 'boolean';
-    let legacyStored = !asNew && saved ? (typeof saved === 'string' ? saved : JSON.stringify(saved)) : null;
-    const localStorage = {
-        getItem() { return legacyStored; },
-        setItem() { assert.fail('RC7 must never write page-origin settings'); },
-        removeItem(key) { assert.equal(key, 'ebay-web-assistant:print-settings:v1'); legacyStored = null; }
-    };
-    document.defaultView = window; window.localStorage = localStorage;
-    const sandbox = {
-        window, document, Element, localStorage,
-        getComputedStyle(el) { return { left: mm(el.style.left) * scale + 'px', top: mm(el.style.top) * scale + 'px' }; },
-        URL: {
-            createObjectURL(file) { calls.created.push(file); return 'blob:local-file'; },
-            revokeObjectURL(url) { calls.revoked.push(url); }
-        }
-    };
-    const embedded = html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1];
-    vm.runInNewContext(embedded, sandbox, { filename: 'generated-popup.js' });
-    const gm = gmStore || ((remember || saved !== undefined) ? new Map(asNew ? [[CACHE_KEY, saved]] : []) : null);
-    let managerEntry = null;
-    if (gm && bind) {
-        managerEntry = syntheticEntry({ gmStore: gm }); managerEntry.click();
-        managerEntry.popup.document = document; managerEntry.calls.intervals[1].fn();
-    }
-    return { e, window, document, calls, identifiers, streets, recipient, gm, managerEntry,
-        stored: () => JSON.parse(JSON.stringify(gm?.get(CACHE_KEY) || {})) };
+function popupHarness(html,{saved,remember=false,gmStore=null}={}){
+    const fixture=fixturesByHTML.get(html);assert.ok(fixture,'generated DOM fixture must come from actual entry');
+    const asNew=saved&&typeof saved==='object'&&typeof saved.remember==='boolean';
+    const gm=gmStore||((remember||saved!==undefined)?new Map(asNew?[[CACHE_KEY,saved]]:[]):null);
+    const entry=syntheticEntry({...fixture,gmStore:gm,saved:asNew?undefined:saved});
+    assert.equal(entry.click(fixture.copyMode?entry.copy:entry.first).prevented,true);
+    return entry.state();
 }
 
 function near(value, expected, tolerance = 0.15) {
@@ -339,7 +329,7 @@ test('validated recipient country is opt-in, collapses fully, preserves rotation
         const entry = syntheticEntry({ fields });
         assert.equal(entry.click(entry.first).prevented, true);
         const html = await entry.html();
-        assert.match(html, /<div class="locality">Town, NSW 2000<\/div>\s*<div id="recipient-country" class="country-line" hidden>Australia<\/div>/);
+        assert.match(html, /<div id="recipient-locality" class="locality">Town, NSW 2000<\/div>\s*<div id="recipient-country" class="country-line" hidden>Australia<\/div>/);
         const { e, stored } = popupHarness(html, { remember: true });
         assert.equal(e['show-country'].checked, false);
         assert.equal(e['recipient-country'].hidden, true);
@@ -410,18 +400,20 @@ test('HTML and script injection are escaped; restrictive CSP and no remote asset
     assert.doesNotMatch(html, /<img src=x|<script>alert\(1\)/);
     assert.match(html, /connect-src 'none'/);
     assert.match(html, /img-src blob: data:/);
+    assert.match(html, /script-src 'none'/); assert.doesNotMatch(html, /<script\b/);
+    assert.equal(entry.popup.document.head.firstChild.getAttribute('http-equiv'),'Content-Security-Policy');
     assert.doesNotMatch(source, /googleusercontent|@require|@downloadURL|@updateURL|\bfetch\s*\(|XMLHttpRequest|sendBeacon\s*\(/i);
     assert.doesNotMatch(html, /<img[^>]+src=["']https?:/i);
     assert.match(html, /<img id="local-image"[^>]*hidden>/);
 });
-test('blocked or throwing window.open returns safe failure, revokes URL, leaves native handler', () => {
+test('blocked or throwing window.open returns safe failure without creating any preview URL', () => {
     for (const options of [{ blocked: true }, { throwOnOpen: true }]) {
         const entry = syntheticEntry(options);
         assert.equal(entry.click().prevented, false); assert.match(entry.calls.alerts[0], /could not open/);
-        assert.deepEqual(entry.calls.revoked, ['blob:synthetic-1']);
+        assert.deepEqual(entry.calls.revoked, []); assert.equal(entry.calls.created.length, 0);
     }
 });
-test('trusted ordinary opener uses one owned blank, direct route selected only if native DOM interfaces missing', async () => {
+test('trusted ordinary opener remains one owned blank; inaccessible native DOM fails before opening', async () => {
     const entry = syntheticEntry();
     assert.equal(entry.click(entry.copy, 'dblclick', false).prevented, false);
     assert.equal(entry.calls.opened.length, 0);
@@ -430,7 +422,9 @@ test('trusted ordinary opener uses one owned blank, direct route selected only i
     assert.equal(entry.calls.opened[0].route, 'ordinary');
     assert.equal(entry.calls.opened[0].url, 'about:blank');
     assert.equal(entry.calls.opened[0].target, '_blank');
-    assert.deepEqual(entry.calls.navigated, [{url:'blob:synthetic-1', opener:null}]);
+    assert.deepEqual(entry.calls.navigated, []); assert.equal(entry.calls.created.length, 0);
+    assert.equal(entry.popup.document.URL, 'about:blank'); assert.equal(entry.popup.location.href, 'about:blank');
+    assert.equal(entry.popup.document.head.firstChild.getAttribute('http-equiv'), 'Content-Security-Policy');
     assert.equal(entry.popup.opener, null);
     assert.match(await entry.html(), /Content-Security-Policy/);
     const wrapped = syntheticEntry();
@@ -439,68 +433,73 @@ test('trusted ordinary opener uses one owned blank, direct route selected only i
     assert.equal(wrapped.click(foreignRealmTarget).prevented, true);
     assert.equal(wrapped.calls.opened.length, 1);
     const limited = syntheticEntry({nativeDOMUnavailable:true, gmStore:new Map()});
-    assert.equal(limited.click().prevented, true);
-    assert.equal(limited.calls.opened.length, 1);
-    assert.equal(limited.calls.opened[0].url, 'blob:synthetic-1');
+    assert.equal(limited.click().prevented, false);
+    assert.equal(limited.calls.opened.length, 0);
     assert.equal(limited.calls.navigated.length, 0);
-    assert.equal(limited.calls.intervals.length, 1); // URL cleanup only, no privileged cache
     assert.equal(limited.calls.gm.length, 0);
+    assert.match(limited.calls.alerts[0], /could not be prepared safely/);
 });
-test('visible independent print action supports native trusted click, no duplicate, dynamic replacement and hidden address', () => {
+test('compact Copy/Print action preserves original native parent, trusted click and React-like replacement', () => {
     const entry = syntheticEntry();
-    const button = entry.copy.adjacent[0];
-    assert.equal(button.textContent, 'Print preview');
-    assert.equal(button['data-ebay-web-assistant-print'], 'true');
-    button.fire('click', event(button, {isTrusted:false})); assert.equal(entry.calls.opened.length, 0);
-    button.fire('click', event(button, {isTrusted:true, detail:1})); assert.equal(entry.calls.opened.length, 1);
-    button.fire('click', event(button, {isTrusted:true, detail:2})); assert.equal(entry.calls.opened.length, 1);
-    // Even when Copy is nested in an address, a double-click on the new
-    // button is not routed again through the delegated address handler.
-    button.matches['.address'] = entry.first;
-    button.matches['[data-ebay-web-assistant-print]'] = button;
-    assert.equal(entry.click(button).prevented, false);
-    assert.equal(entry.calls.opened.length, 1);
-
-    entry.calls.observers[0](); assert.equal(entry.copy.adjacent.length, 1);
-    const replacement = new Element();
-    entry.copy.isConnected = false;
-    entry.document.lists[entry.copySelector] = [replacement];
+    const originalParent=entry.document.body, button=entry.copy.nextSibling;
+    assert.equal(entry.copy.parentNode,originalParent);
+    assert.equal(button.parentNode,originalParent);
+    assert.equal(button.textContent,'Print preview');
+    assert.equal(button.getAttribute('data-ebay-web-assistant-print'),'true');
+    let nativeCopies=0; entry.copy.addEventListener('click',()=>nativeCopies++);
+    entry.copy.fire('click',event(entry.copy,{isTrusted:true})); assert.equal(nativeCopies,1); assert.equal(entry.calls.opened.length,0);
+    button.fire('click',event(button,{isTrusted:false})); assert.equal(entry.calls.opened.length,0);
+    button.fire('click',event(button,{isTrusted:true,detail:1})); assert.equal(entry.calls.opened.length,1);
+    button.fire('click',event(button,{isTrusted:true,detail:2})); assert.equal(entry.calls.opened.length,1);
+    button.matches['.address']=entry.first;
+    assert.equal(entry.click(button).prevented,false); assert.equal(entry.calls.opened.length,1);
+    entry.calls.observers[0](); assert.equal(entry.copy.parentNode,originalParent); assert.equal(entry.copy.nextSibling,button);
+    const replacement=entry.document.createElement('button');
+    // A React-like direct-child removal using the original parent succeeds.
+    originalParent.insertBefore(replacement,entry.copy); originalParent.removeChild(entry.copy);
+    entry.document.lists[entry.copySelector]=[replacement];
     entry.calls.observers[0]();
-    assert.equal(button.isConnected, false); assert.equal(replacement.adjacent.length, 1);
-    entry.first.hidden = true;
-    replacement.adjacent[0].fire('click', event(replacement.adjacent[0], {isTrusted:true, detail:1}));
-    assert.equal(entry.calls.opened.length, 1); // hidden before observer refresh
-    entry.calls.observers[0]();
-    assert.equal(replacement.adjacent[0].isConnected, false);
-    const hidden = syntheticEntry({hiddenAddress:true});
-    assert.equal(hidden.copy.adjacent.length, 0);
-    assert.equal(hidden.click().prevented, false); assert.equal(hidden.calls.opened.length, 0);
-    assert.match(hidden.calls.alerts[0], /not fully visible/);
-    const partial = syntheticEntry();
-    partial.first.lists['.tooltip__host.clickable'][1].hidden = true;
-    partial.calls.observers[0]();
-    assert.equal(partial.copy.adjacent[0].isConnected, false);
-    assert.equal(partial.click().prevented, false); assert.equal(partial.calls.opened.length, 0);
-
-    const absent = syntheticEntry({noCopy:true}); assert.equal(absent.copy.adjacent.length, 0);
+    assert.equal(button.isConnected,false);
+    const nextButton=replacement.nextSibling;
+    assert.equal(replacement.parentNode,originalParent); assert.equal(nextButton.parentNode,originalParent);
+    assert.equal(nextButton.textContent,'Print preview');
+    entry.first.hidden=true;
+    nextButton.fire('click',event(nextButton,{isTrusted:true,detail:1}));
+    assert.equal(entry.calls.opened.length,1);
+    entry.calls.observers[0](); assert.equal(nextButton.isConnected,false);
+    assert.equal(replacement.parentNode,originalParent);
+    const hidden=syntheticEntry({hiddenAddress:true});
+    assert.equal(hidden.copy.nextSibling,null);
+    assert.equal(hidden.click().prevented,false); assert.equal(hidden.calls.opened.length,0);
+    assert.match(hidden.calls.alerts[0],/not fully visible/);
+    const partial=syntheticEntry(); const partialAction=partial.copy.nextSibling;
+    partial.first.lists['.tooltip__host.clickable'][1].hidden=true;
+    partial.calls.observers[0](); assert.equal(partialAction.isConnected,false);
+    assert.equal(partial.click().prevented,false); assert.equal(partial.calls.opened.length,0);
+    const absent=syntheticEntry({noCopy:true}); assert.equal(absent.copy.nextSibling,null);
 });
 test('unowned and inaccessible handles are never navigated or closed; owned failure cleans up', () => {
-    for (const popupFailure of ['closed','wrong-document','inaccessible','unowned','same-window','fake-handle','detach','navigation']) {
+    for (const popupFailure of ['closed','wrong-document','inaccessible','unowned','same-window','fake-handle','detach','styles']) {
         const entry = syntheticEntry({popupFailure});
         assert.equal(entry.click().prevented, false);
         assert.equal(entry.calls.opened.length, 1);
-        assert.equal(entry.calls.navigated.length, popupFailure === 'navigation' ? 1 : 0);
-        assert.equal(entry.calls.closed, ['detach','navigation'].includes(popupFailure) ? 1 : 0);
-        assert.deepEqual(entry.calls.revoked, ['blob:synthetic-1']);
+        assert.equal(entry.calls.navigated.length, 0);
+        assert.equal(entry.calls.closed, ['detach','styles'].includes(popupFailure) ? 1 : 0);
+        assert.deepEqual(entry.calls.revoked, []); assert.equal(entry.calls.created.length, 0);
         assert.equal(entry.calls.intervals.length, 0);
         assert.match(entry.calls.alerts[0], /could not be prepared safely/);
+        if (popupFailure==='styles') assert.equal(entry.popup.document.getElementById('recipient-name').textContent,'');
     }
 });
-test('successful popup Blob URL revoked after closure', () => {
-    const entry = syntheticEntry(); entry.click();
-    assert.equal(entry.calls.intervals[0].wait, 2000); assert.equal(entry.calls.revoked.length, 0);
-    entry.popup.closed = true; entry.calls.intervals[0].fn();
-    assert.deepEqual(entry.calls.revoked, ['blob:synthetic-1']); assert.deepEqual(entry.calls.cleared, [1]);
+test('successful preview has no Blob navigation; only local image URL is revoked on pagehide', () => {
+    const entry=syntheticEntry(); entry.click();
+    assert.equal(entry.popup.document.URL,'about:blank'); assert.equal(entry.calls.created.length,0);
+    assert.equal(entry.calls.navigated.length,0); assert.equal(entry.calls.intervals.length,0);
+    const {e,window}=entry.state();
+    e['local-file'].files=[{type:'image/png',size:100}]; e['local-file'].fire('change');
+    e['local-image'].naturalWidth=100;e['local-image'].naturalHeight=50;e['local-image'].onload();
+    assert.equal(entry.calls.created.length,1); assert.equal(entry.calls.revoked.length,0);
+    window.fire('pagehide'); assert.deepEqual(entry.calls.revoked,['blob:local-file']);
 });
 test('paper presets, custom range validation, save and reload generic settings', async () => {
     const entry = syntheticEntry(); entry.click();
@@ -636,7 +635,7 @@ test('explicit identifier rows render below phone, hide independently and preser
     entry.click(entry.first); const html = await entry.html();
     const { e, identifiers, streets, recipient, stored, document } = popupHarness(html, { remember: true });
     assert.deepEqual(identifiers.map(row => row.textContent), ['eBay: EXAMPLE-000', 'EBAY : EXAMPLE-001']);
-    assert.deepEqual(streets.map(row => row.textContent), ['Example eBay: &amp; Company', 'Unit 4', '8 Sample Road']);
+    assert.deepEqual(streets.map(row => row.textContent), ['Example eBay: & Company', 'Unit 4', '8 Sample Road']);
     assert.ok(html.indexOf('id="phone-number"') < html.indexOf('class="ebay-identifier"'));
     assert.ok(html.indexOf('class="ebay-identifier"') < html.indexOf('class="street-line"'));
     assert.equal(identifiers.every(row => !row.hidden), true);
@@ -694,7 +693,7 @@ test('explicit identifier text is escaped literally, even with Unicode and hosti
     entry.click(); const html = await entry.html();
     const { identifiers } = popupHarness(html);
     assert.equal(identifiers.length, 1);
-    assert.equal(identifiers[0].textContent, 'eBay: EXAMPLE-文字 &amp; &lt;img src=x onerror=alert(1)&gt; &lt;/script&gt;');
+    assert.equal(identifiers[0].textContent, 'eBay: EXAMPLE-文字 & <img src=x onerror=alert(1)> </script>');
     assert.doesNotMatch(html, /<img src=x/);
     assert.match(html, /connect-src 'none'/);
 });
@@ -763,11 +762,9 @@ test('manager-scoped automatic settings: migrate safely, trusted updates only, r
     const legacyKey = 'ebay-web-assistant:sender-address:v1';
     const gm = new Map([[legacyKey, 'Example Sender\nPO BOX 000']]);
     const entry = syntheticEntry({ gmStore: gm }); entry.click();
-    const preview = popupHarness(await entry.html(), { gmStore: gm, bind: false }); entry.popup.document = preview.document;
-    const e = preview.e;
-    preview.document.URL = 'blob:unrelated';
-    entry.calls.intervals[1].fn(); assert.equal(entry.calls.gm.length, 0);
-    preview.document.URL = 'blob:synthetic-1'; entry.calls.intervals[1].fn();
+    const preview=entry.state();
+    const e=preview.e;
+    assert.equal(preview.document.URL,'about:blank');
     assert.equal(e['sender-input'].value, 'Example Sender\nPO BOX 000');
     assert.equal(e['remember-settings'].checked, true); assert.equal(e['remember-settings'].disabled, false);
     assert.equal(gm.has(CACHE_KEY), false); // recall alone is not a write
@@ -778,9 +775,12 @@ test('manager-scoped automatic settings: migrate safely, trusted updates only, r
     e['sender-input'].value = 'Example Return\nEXAMPLE-文字 & <img src=x>';
     e['sender-input'].fire('input', { isTrusted: false });
     assert.equal(gm.has(CACHE_KEY), false);
-    preview.document.URL = 'blob:navigated-away';
+    preview.document.URL = 'https://example.invalid/';
     e['sender-input'].fire('input', { isTrusted: true }); assert.equal(gm.has(CACHE_KEY), false);
-    preview.document.URL = 'blob:synthetic-1';
+    preview.document.URL = 'about:blank';
+    entry.popup.document = new SyntheticDocument('about:blank',entry.popup);
+    e['sender-input'].fire('input',{isTrusted:true}); assert.equal(gm.has(CACHE_KEY),false);
+    entry.popup.document = preview.document;
     e['sender-input'].fire('input', { isTrusted: true });
     assert.equal(gm.get(CACHE_KEY).sender, 'Example Return\nEXAMPLE-文字 & <img src=x>'); assert.equal(gm.has(legacyKey), false);
     e['show-country'].checked = true; e['show-country'].fire('change', { isTrusted: true });
@@ -793,6 +793,20 @@ test('manager-scoped automatic settings: migrate safely, trusted updates only, r
     assert.deepEqual(Object.keys(saved).sort(), ['flags', 'font', 'height', 'paper', 'placements', 'preset', 'remember', 'revision', 'sender', 'width']);
     assert.deepEqual(saved.placements, [{ paper: 'C5', preset: 'original', width: 229, height: 162, rotation: 0, x: 30, y: 35 }]);
     assert.doesNotMatch(JSON.stringify(saved), /safe-place|Australia|Example McName|0000 000 000/);
+    const compromised=popupHarness(await entry.html(),{gmStore:gm});
+    const oldInput=compromised.e['sender-input'], replacementInput=compromised.document.createElement('textarea');
+    replacementInput.setAttribute('id','sender-input'); replacementInput.value='Replacement private text';
+    oldInput.parentNode.insertBefore(replacementInput,oldInput); oldInput.remove();
+    compromised.e['font-size'].value='25'; compromised.e['font-size'].fire('change',{isTrusted:true});
+    assert.equal(gm.get(CACHE_KEY).revision,saved.revision); assert.equal(gm.get(CACHE_KEY).sender,saved.sender);
+    const replacedRoot=popupHarness(await entry.html(),{gmStore:gm});
+    replacedRoot.document.replaceRoot();
+    replacedRoot.e['sender-input'].value='New root private text';
+    // Browser event dispatch still invokes other registered listeners if an
+    // unprivileged UI listener throws after its own DOM was removed. Exercise
+    // the actual registered cache listener directly with a branded event.
+    replacedRoot.e['sender-input'].handlers.get('input').at(-1)(new SyntheticEvent('input',{isTrusted:true}));
+    assert.equal(gm.get(CACHE_KEY).revision,saved.revision);
     const next = popupHarness(await entry.html(), { gmStore: gm });
     assert.equal(next.e['sender-text'].textContent, saved.sender);
     assert.equal(next.e['show-country'].checked, true); assert.equal(next.e['show-phone'].checked, true); assert.equal(next.e['show-aviation'].checked, true);
@@ -855,10 +869,12 @@ test('trusted drag calibrates only the current orientation and malformed manager
 test('unsigned code-only aviation declaration is opt-in and removable without network or placement drift', async () => {
     const entry = syntheticEntry(); entry.click(entry.first); const html = await entry.html();
     assert.match(html, /viewBox="0 0 391 146"/);
+    // Assert the actual native DOM text, not just serialized tags with inserted spaces.
+    assert.equal(entry.popup.document.getElementById('aviation-declaration').textContent.replace(/\s+/g, ' ').trim(), 'Aviation Security and Dangerous Goods Declaration* Sign here: *I, the sender, acknowledge that this article may be carried by air and will be subject to aviation security and clearing procedures, and I declare that it does not contain any dangerous or prohibited goods, explosive or incendiary devices. A false declaration is a criminal offence. If this declaration is not signed this article cannot be carried by air');
     assert.match(html, /Aviation Security and Dangerous Goods Declaration\*/);
     assert.match(html, /<text[^>]*>Sign here:<\/text>/);
     assert.match(html, /stroke-dasharray="5 2.5"/);
-    assert.match(html, /<g id="signing-hand-icon" transform="matrix\(1 0 0 0\.97 274\.5 25\.15\)" fill="black"[^>]*>\s*<path d="M3 36\.8[\s\S]*? Z"\/>/);
+    assert.match(html, /<g id="signing-hand-icon" transform="matrix\(1 0 0 0\.97 274\.5 25\.15\)" fill="black"[^>]*>\s*<path d="M3 36\.8[\s\S]*? Z"><\/path>/);
     assert.deepEqual([...html.matchAll(/<tspan x="3" y="(\d+)">([^<]*)<\/tspan>/g)].map(m => [Number(m[1]), m[2]]), [
         [78, '*I, the sender, acknowledge that this article may be carried'],
         [90, 'by air and will be subject to aviation security and clearing'],

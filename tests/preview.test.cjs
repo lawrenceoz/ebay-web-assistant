@@ -25,7 +25,7 @@ function html(s) {
 function fieldsMarkup(fields) {
     return fields.map(text => '<span class="tooltip__host clickable">' + html(text) + '</span>').join('<br>');
 }
-async function fixture(t, { fields = defaultFields, second = null, phone = '0000 000 000', gmCache = null } = {}) {
+async function fixture(t, { fields = defaultFields, second = null, phone = '0000 000 000', gmCache = null, restrictive = false, wrapping = false } = {}) {
     const context = await browser.newContext({ viewport: { width: 1024, height: 900 } });
     t.after(async () => context.close());
     const unexpected = [];
@@ -39,11 +39,13 @@ async function fixture(t, { fields = defaultFields, second = null, phone = '0000
             // Playwright encodes this fixture string as UTF-8. Declare it
             // explicitly so Chromium does not decode Unicode as Windows-1252.
             contentType: 'text/html; charset=utf-8',
+            ...(restrictive ? {headers: {'Content-Security-Policy': "default-src 'none'; script-src 'none'; style-src 'none'; img-src 'self' blob: data:; require-trusted-types-for 'script'; trusted-types 'none'"}} : {}),
             body: '<!doctype html><meta charset="utf-8"><title>Synthetic order fixture (not live eBay)</title><link rel="icon" href="data:,">' +
                 '<div class="address" id="primary">' + fieldsMarkup(fields) + '</div>' +
                 (second ? '<div class="address" id="secondary">' + fieldsMarkup(second) + '</div>' : '') +
                 (phone ? '<div class="phone ship-itm"><span class="tooltip__host clickable">' + html(phone) + '</span></div>' : '') +
-                '<button id="copy" aria-label="Copy address to clipboard."><span>Copy</span></button>' +
+                (wrapping ? '<div id="copy-row" style="display:flex;flex-wrap:wrap;justify-content:flex-end;width:150px;gap:3px"><span id="unrelated-note" style="width:80px">Note</span><button id="copy" aria-label="Copy address to clipboard."><span>Copy</span></button></div>' :
+                    '<button id="copy" aria-label="Copy address to clipboard."><span>Copy</span></button>') +
                 '<button id="unrelated">Unrelated</button>'
         });
     });
@@ -59,7 +61,11 @@ async function fixture(t, { fields = defaultFields, second = null, phone = '0000
             window.GM_deleteValue = key => { window.__gmCalls.push(['delete', key]); delete window.__gmCache[key]; };
         }, gmCache);
     }
-    await page.addScriptTag({ path: script });
+    // The real manager executes userscript code independently of an inline
+    // page script. Model that execution for inherited-policy fixtures using
+    // Playwright's test evaluation, never a script injection into the popup.
+    if (restrictive) await page.evaluate(fs.readFileSync(script,'utf8'));
+    else await page.addScriptTag({ path: script });
     return { context, page, unexpected };
 }
 async function openPopup(page, trigger = '#copy span') {
@@ -67,6 +73,8 @@ async function openPopup(page, trigger = '#copy span') {
     await popup.waitForLoadState('domcontentloaded');
     await popup.locator('#page').waitFor();
     await popup.waitForFunction(() => !!document.querySelector('#addresses').style.left);
+    assert.equal(popup.url(), 'about:blank');
+    assert.equal(await popup.evaluate(() => document.URL), 'about:blank');
     if (await page.evaluate(() => typeof window.GM_getValue === 'function')) {
         await popup.waitForFunction(() => !document.getElementById('remember-settings').disabled);
     }
@@ -351,7 +359,7 @@ test('local image opt-in, rotated placement preserved during replacement, MIME r
     assert.equal(await popup.locator('#local-image').getAttribute('src'), null);
     assert.deepEqual(unexpected, []);
 });
-test('blocked popup reports failure and releases Blob URL', async t => {
+test('blocked popup reports failure without making any preview Blob URL', async t => {
     const { page } = await fixture(t);
     await page.evaluate(() => {
         window.revocations = 0;
@@ -360,7 +368,7 @@ test('blocked popup reports failure and releases Blob URL', async t => {
         window.open = () => null;
     });
     await expectAlertWithoutPopup(page, '#copy', /could not open/);
-    assert.equal(await page.evaluate(() => window.revocations), 1);
+    assert.equal(await page.evaluate(() => window.revocations), 0);
 });
 
 test('native independent print action is visible, trusted, single-window, keyboard-accessible and SPA-safe', async t => {
@@ -370,9 +378,11 @@ test('native independent print action is visible, trusted, single-window, keyboa
     assert.equal(await action.count(), 1);
     assert.equal(await action.textContent(), 'Print preview');
     assert.equal(await page.locator('#copy').textContent(), 'Copy');
+    assert.equal(await page.locator('#copy + [data-ebay-web-assistant-print]').count(), 1);
     await page.evaluate(() => {
         const nativeOpen = window.open.bind(window);
-        window.openCalls = []; window.alternateOpenCalls = 0;
+        window.openCalls = []; window.alternateOpenCalls = 0; window.previewBlobs = 0;
+        const createBlobURL=URL.createObjectURL.bind(URL); URL.createObjectURL=value=>{window.previewBlobs++;return createBlobURL(value);};
         window.open = (...args) => { window.openCalls.push(args); return nativeOpen(...args); };
         window.unsafeWindow = { open() { window.alternateOpenCalls++; throw new Error('must not use page-controlled alternate'); } };
     });
@@ -385,8 +395,12 @@ test('native independent print action is visible, trusted, single-window, keyboa
     assert.equal(context.pages().length, 2);
     assert.deepEqual(await page.evaluate(() => window.openCalls), [['about:blank', '_blank', 'width=850,height=900']]);
     assert.equal(await page.evaluate(() => window.alternateOpenCalls), 0);
+    assert.equal(await page.evaluate(() => window.previewBlobs), 0);
     assert.equal(await popup.evaluate(() => window.opener), null);
-    assert.ok((await popup.evaluate(() => document.URL)).startsWith('blob:'));
+    assert.equal(popup.url(), 'about:blank');
+    assert.equal(await popup.evaluate(() => document.URL), 'about:blank');
+    assert.equal(await popup.locator('script').count(), 0);
+    assert.match(await popup.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content'), /script-src 'none'/);
     assert.match(await popup.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content'), /connect-src 'none'/);
     assert.equal(await popup.locator('.recipient').textContent(), 'To: Example McName');
     await popup.locator('#sender-input').fill('Example Return');
@@ -443,6 +457,79 @@ test('native independent print action is visible, trusted, single-window, keyboa
     assert.deepEqual(unexpected, []);
 });
 
+test('compact flex pair keeps Copy and Print together in narrow wrapping layout and leaves native clicks delegated', async t => {
+    const {page,context}=await fixture(t,{wrapping:true});
+    await page.setViewportSize({width:320,height:640});
+    const copy=page.locator('#copy'), action=page.locator('[data-ebay-web-assistant-print]');
+    assert.equal(await page.locator('#copy-row > #copy + [data-ebay-web-assistant-print]').count(),1);
+    const copied=await copy.boundingBox(), printed=await action.boundingBox();
+    assert.ok(Math.abs(copied.y+copied.height/2-printed.y-printed.height/2)<1,'copy and print share the same horizontal row');
+    assert.ok(printed.x>=copied.x+copied.width,'print immediately follows copy');
+    assert.ok(printed.x-copied.x-copied.width<12,'compact gap');
+    assert.equal(await page.locator('#copy-row').evaluate(node=>getComputedStyle(node).flexWrap),'wrap');
+    assert.equal(await page.locator('#unrelated-note').evaluate(node=>node.style.width),'80px');
+    await page.evaluate(()=>{
+        window.nativeClicks=window.delegatedClicks=0;
+        document.getElementById('copy').addEventListener('click',()=>window.nativeClicks++);
+        document.getElementById('copy-row').addEventListener('click',event=>{if(event.target.closest('#copy'))window.delegatedClicks++;});
+        window.originalCopyParent = document.getElementById('copy-row');
+    });
+    await copy.click();
+    assert.deepEqual(await page.evaluate(()=>[window.nativeClicks,window.delegatedClicks]),[1,1]);
+    assert.equal(context.pages().length,1);
+    const [popup]=await Promise.all([page.waitForEvent('popup'),action.click()]);
+    await popup.locator('#page').waitFor();
+    assert.equal(popup.url(),'about:blank');
+    assert.deepEqual(await page.evaluate(()=>[window.nativeClicks,window.delegatedClicks]),[1,1]);
+    await popup.close();
+    await page.evaluate(()=>{
+        const copy=document.getElementById('copy'), parent=window.originalCopyParent;
+        const replacement=copy.cloneNode(true); parent.insertBefore(replacement,copy); parent.removeChild(copy);
+    });
+    await page.locator('#copy-row > #copy + [data-ebay-web-assistant-print]').waitFor();
+    assert.equal(await page.locator('[data-ebay-web-assistant-print]').count(),1);
+});
+
+test('owned about:blank direct DOM works under inherited restrictive CSP and Trusted Types without executable markup', async t => {
+    const {page,unexpected}=await fixture(t,{restrictive:true,gmCache:{}});
+    const popup=await openPopup(page);
+    assert.equal(popup.url(),'about:blank');
+    assert.equal(await popup.evaluate(()=>document.URL),'about:blank');
+    assert.equal(await popup.evaluate(()=>window.opener),null);
+    assert.equal(await popup.locator('script').count(),0);
+    assert.equal(await popup.evaluate(()=>document.head.firstElementChild.getAttribute('http-equiv')),'Content-Security-Policy');
+    assert.match(await popup.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content'),/script-src 'none'/);
+    assert.equal(await popup.locator('#page').evaluate(node=>getComputedStyle(node).position),'relative');
+    await popup.locator('#show-country').check();
+    assert.equal(await popup.locator('#recipient-country').isVisible(),true);
+    await setXY(popup,30,45);
+    await assertXY(popup,30,45);
+    await popup.locator('#sender-input').fill('Example Return');
+    assert.equal(await page.evaluate(key=>window.__gmCache[key].sender,CACHE_KEY),'Example Return');
+    await popup.emulateMedia({media:'print'});
+    assert.equal(await popup.locator('.toolbar').isVisible(),false);
+    assert.equal((await popup.pdf({preferCSSPageSize:true})).subarray(0,4).toString(),'%PDF');
+    assert.equal(popup.url(),'about:blank');
+    assert.deepEqual(unexpected,[]);
+});
+
+test('privileged cache rejects replacement input identity and new about:blank document', async t => {
+    const {page}=await fixture(t,{gmCache:{}});
+    const popup=await openPopup(page);
+    await popup.locator('#sender-input').fill('Example Return');
+    const initial=await page.evaluate(key=>window.__gmCache[key],CACHE_KEY);
+    await popup.evaluate(()=>{
+        const old=document.getElementById('sender-input'), replacement=document.createElement('textarea');
+        replacement.id='sender-input'; replacement.value='Example Replacement'; old.replaceWith(replacement);
+    });
+    await popup.locator('#font-size').fill('22'); await popup.locator('#font-size').press('Tab');
+    assert.deepEqual(await page.evaluate(key=>window.__gmCache[key],CACHE_KEY),initial);
+    await popup.goto('about:blank');
+    assert.equal(popup.url(),'about:blank');
+    assert.equal(await popup.locator('#sender-input').count(),0);
+    assert.deepEqual(await page.evaluate(key=>window.__gmCache[key],CACHE_KEY),initial);
+});
+
 test('a denied or throwing ordinary opener is never retried through a page-controlled alternate', async t => {
     for (const throws of [false, true]) {
         const { page, context } = await fixture(t);
@@ -459,7 +546,7 @@ test('a denied or throwing ordinary opener is never retried through a page-contr
         }, throws);
         await expectAlertWithoutPopup(page, '#copy', /could not open/);
         assert.equal(context.pages().length, 1);
-        assert.deepEqual(await page.evaluate(() => [window.openCalls, window.alternateCalls, window.revocations]), [1, 0, 1]);
+        assert.deepEqual(await page.evaluate(() => [window.openCalls, window.alternateCalls, window.revocations]), [1, 0, 0]);
     }
 });
 
@@ -481,7 +568,7 @@ test('a page-supplied fake blank handle cannot navigate or access manager storag
     });
     await expectAlertWithoutPopup(page, '#copy', /could not be prepared safely/);
     assert.equal(context.pages().length, 1);
-    assert.deepEqual(await page.evaluate(() => [window.fakeNavigations, window.fakeCloses, window.revocations, window.__gmCalls.length]), [0,0,1,0]);
+    assert.deepEqual(await page.evaluate(() => [window.fakeNavigations, window.fakeCloses, window.revocations, window.__gmCalls.length]), [0,0,0,0]);
 });
 
 test('fixed templates reject hostile values; only phone visibility preference is remembered', async t => {
@@ -618,7 +705,7 @@ test('mixed-case identifier rows separately hide in rotated mode without affecti
 test('identifier escaping, blank/embedded prefix preservation, missing phone, and missing street refusal', async t => {
     const fields = ['Example Recipient', 'eBay: EXAMPLE-文字 & <img src=x onerror=alert(1)> </script>', 'eBay:', 'Example eBay: Shop', '8 Sample Road', 'Exampleville', 'NSW', '2000'];
     const { page, unexpected } = await fixture(t, { fields, phone: '' });
-    // Check the fixture before the actual userscript reads it, then the Blob
+    // Check the fixture before the actual userscript reads it, then the owned blank
     // preview; the Unicode payload must round-trip unchanged and escaped.
     assert.equal(await page.evaluate(() => document.characterSet), 'UTF-8');
     assert.equal(await page.locator('#primary .tooltip__host.clickable').nth(1).textContent(), fields[1]);
@@ -845,6 +932,7 @@ test('optional code-only unsigned aviation SVG prints with signature line, no re
     assert.equal(await popup.locator('#aviation-declaration svg').getAttribute('viewBox'), '0 0 391 146');
     assert.equal(await popup.locator('#aviation-declaration line').getAttribute('stroke-dasharray'), '5 2.5');
     const declaration = (await popup.locator('#aviation-declaration svg').textContent()).replace(/\s+/g, ' ').trim();
+    assert.equal(declaration, 'Aviation Security and Dangerous Goods Declaration* Sign here: *I, the sender, acknowledge that this article may be carried by air and will be subject to aviation security and clearing procedures, and I declare that it does not contain any dangerous or prohibited goods, explosive or incendiary devices. A false declaration is a criminal offence. If this declaration is not signed this article cannot be carried by air');
     assert.match(declaration, /Aviation Security and Dangerous Goods Declaration\*/);
     assert.match(declaration, /Sign here:/);
     assert.match(declaration, /\*I, the sender, acknowledge that this article may be carried by air and will be subject to aviation security and clearing procedures, and I declare that it does not contain any dangerous or prohibited goods, explosive or incendiary devices\. A false declaration is a criminal offence\./);
