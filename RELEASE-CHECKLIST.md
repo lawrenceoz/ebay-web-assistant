@@ -10,6 +10,9 @@ The current candidate is an experimental source preview; it is not a stable rele
 - [x] Verify RC2 updated Chromium browser suite in clean CI ([passing CI run](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51802170308)).
 - [x] RC3 identifier-line classification, entire-row hiding, no persistence, and layout synthetic regression checks.
 - [x] Verify RC3 updated Chromium browser suite in clean CI ([passing CI run](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51803665517)).
+- [x] RC4 original default/legacy positioning, sender input and scoped-storage mock, unsigned aviation declaration synthetic regression checks.
+- [ ] Verify RC4 Chromium browser suite, declaration PDF rendering, and actual userscript-manager storage permissions/cache lifecycle.
+- [ ] Confirm carrier requirements before using the optional unsigned declaration; never present it as verified official approval.
 - [ ] Confirm actual eBay Australia selectors and physical-printer output with authorized testing.
 - [ ] Recheck source, documentation and fixtures for private data or secrets.
 - [ ] Document supported browsers, userscript managers and paper sizes based on verified behavior.

@@ -24,7 +24,7 @@ function html(s) {
 function fieldsMarkup(fields) {
     return fields.map(text => '<span class="tooltip__host clickable">' + html(text) + '</span>').join('<br>');
 }
-async function fixture(t, { fields = defaultFields, second = null, phone = '0000 000 000' } = {}) {
+async function fixture(t, { fields = defaultFields, second = null, phone = '0000 000 000', gmCache = null } = {}) {
     const context = await browser.newContext({ viewport: { width: 1024, height: 900 } });
     t.after(async () => context.close());
     const unexpected = [];
@@ -48,6 +48,16 @@ async function fixture(t, { fields = defaultFields, second = null, phone = '0000
     });
     const page = await context.newPage();
     await page.goto(fixtureUrl);
+    if (gmCache !== null) {
+        // Browser fixture mocks manager-scoped APIs only. It does not prove a
+        // real userscript manager sandbox/permissions installation.
+        await page.evaluate(initial => {
+            window.__gmCache = { ...initial }; window.__gmCalls = [];
+            window.GM_getValue = (key, fallback) => { window.__gmCalls.push(['get', key]); return Object.hasOwn(window.__gmCache, key) ? window.__gmCache[key] : fallback; };
+            window.GM_setValue = (key, value) => { window.__gmCalls.push(['set', key]); window.__gmCache[key] = value; };
+            window.GM_deleteValue = key => { window.__gmCalls.push(['delete', key]); delete window.__gmCache[key]; };
+        }, gmCache);
+    }
     await page.addScriptTag({ path: script });
     return { context, page, unexpected };
 }
@@ -98,7 +108,7 @@ test('source contains no hard-coded remote image, actual requests, remote update
     const src = fs.readFileSync(script, 'utf8');
     assert.doesNotMatch(src, /googleusercontent|https?:\/\/[^\s"']+\.(?:png|jpe?g|gif|webp)|@require|@downloadURL|@updateURL|\bfetch\s*\(|XMLHttpRequest|sendBeacon\s*\(/i);
 });
-test('copy double-click opens neutral normal layout; selectable legacy A4 offsets; single click stays native', async t => {
+test('copy double-click restores original normal A4 default and single click stays native', async t => {
     const { page, context, unexpected } = await fixture(t);
     await page.evaluate(() => {
         window.singleClicks = 0; window.unrelatedDouble = 0;
@@ -116,7 +126,10 @@ test('copy double-click opens neutral normal layout; selectable legacy A4 offset
     assert.equal(await popup.locator('.street-line').allTextContents().then(a => a[0]), 'PO BOX 000');
     assert.equal(await popup.locator('.locality').textContent(), 'Darwin, NT 0800');
     assert.equal(await popup.locator('.phone-number').textContent(), '0000 000 000');
-    assert.equal(await popup.locator('#layout').inputValue(), 'general');
+    assert.equal(await popup.locator('#layout').inputValue(), 'original');
+    assert.equal(await popup.locator('#show-sender').isChecked(), true);
+    assert.equal(await popup.locator('#sender-address').isVisible(), false);
+    assert.equal(await popup.locator('#aviation-declaration').isVisible(), false);
     assert.equal(await popup.locator('#phone-number').isVisible(), false);
     assert.equal(await popup.locator('#delivery-note').isVisible(), false);
     assert.equal(await popup.locator('#handling-label').isVisible(), false);
@@ -131,7 +144,7 @@ test('copy double-click opens neutral normal layout; selectable legacy A4 offset
 test('address double-click rotates and retains the 70mm/26mm defaults, centering and reset', async t => {
     const { page, unexpected } = await fixture(t);
     const popup = await openPopup(page, '#primary span:first-child');
-    assert.equal(await popup.locator('#layout').inputValue(), 'general');
+    assert.equal(await popup.locator('#layout').inputValue(), 'original');
     assert.equal(await popup.locator('#delivery-note').isVisible(), false);
     assert.equal(await popup.locator('#handling-label').isVisible(), false);
     await popup.locator('#layout').selectOption('original');
@@ -237,7 +250,7 @@ test('paper presets, custom bounds, save layout only, and print stylesheet', asy
     assert.equal(await popup.locator('#page').evaluate(e => e.style.width), '240mm');
     assert.equal(await popup.locator('#page').evaluate(e => e.style.height), '110mm');
     const stored = await popup.evaluate(() => JSON.parse(localStorage.getItem('ebay-web-assistant:print-settings:v1')));
-    assert.deepEqual(stored, { paper: 'custom', width: 240, height: 110, font: 12, preset: 'general', placement: { x: 30, y: 25, rotation: 0 } });
+    assert.deepEqual(stored, { paper: 'custom', width: 240, height: 110, font: 12, preset: 'original', layoutVersion: 2, placement: { x: 30, y: 25, rotation: 0 } });
     await popup.evaluate(() => { window.printCalls = 0; window.print = () => window.printCalls++; window.confirm = () => true; });
     await popup.locator('#paper-width').fill('50');
     await popup.locator('#print').click();
@@ -317,7 +330,7 @@ test('opt-in templates use fixed text, reject hostile option values and never pe
     await popup.locator('#handling-template').selectOption('care');
     await popup.locator('#save-settings').click();
     const stored = await popup.evaluate(() => JSON.parse(localStorage.getItem('ebay-web-assistant:print-settings:v1')));
-    assert.deepEqual(Object.keys(stored).sort(), ['font', 'height', 'paper', 'placement', 'preset', 'width']);
+    assert.deepEqual(Object.keys(stored).sort(), ['font', 'height', 'layoutVersion', 'paper', 'placement', 'preset', 'width']);
     assert.deepEqual(Object.keys(stored.placement).sort(), ['rotation', 'x', 'y']);
     await popup.close();
     const next = await openPopup(page);
@@ -435,4 +448,125 @@ test('identifier escaping, blank/embedded prefix preservation, missing phone, an
     assert.deepEqual(unexpected, []);
     const incomplete = await fixture(t, { fields: ['Example Recipient', 'eBay: EXAMPLE-000', 'Exampleville', 'NSW', '2000'] });
     await expectAlertWithoutPopup(incomplete.page, '#copy', /Street address is incomplete/);
+});
+
+test('legacy centered default migrates to Original while its saved calibration remains selectable', async t => {
+    const { page } = await fixture(t);
+    await page.evaluate(() => localStorage.setItem('ebay-web-assistant:print-settings:v1', JSON.stringify({
+        paper: 'A4', width: 210, height: 297, font: 16, preset: 'general', placement: { x: 44, y: 66, rotation: 0 }
+    })));
+    const popup = await openPopup(page);
+    assert.equal(await popup.locator('#layout').inputValue(), 'original');
+    await expectNearMm(await readInline(popup, 'left'), 26);
+    await expectNearMm(await readInline(popup, 'top'), 120);
+    await popup.locator('#layout').selectOption('general');
+    await assertXY(popup, 44, 66);
+    await popup.locator('#save-settings').click();
+    await popup.close();
+    const again = await openPopup(page);
+    assert.equal(await again.locator('#layout').inputValue(), 'general');
+    await assertXY(again, 44, 66);
+});
+
+test('sender default check, plain-text top-left placement independent of rotated recipient, and no origin-cache fallback', async t => {
+    const { page, unexpected } = await fixture(t);
+    const popup = await openPopup(page, '#primary span:first-child');
+    assert.equal(await popup.locator('#show-sender').isChecked(), true);
+    assert.equal(await popup.locator('#sender-address').isVisible(), false);
+    assert.equal(await popup.locator('#save-sender').isDisabled(), true);
+    const sender = 'Example Sender\nPO BOX 000\nEXAMPLE-文字 & <img src=x onerror=alert(1)>';
+    await popup.locator('#sender-input').fill(sender);
+    assert.equal(await popup.locator('#sender-address').isVisible(), true);
+    assert.equal(await popup.locator('#sender-address').textContent(), sender);
+    assert.equal(await popup.locator('#sender-address img').count(), 0);
+    const senderXY = async () => popup.evaluate(() => {
+        const page = document.getElementById('page'), p = page.getBoundingClientRect();
+        const b = document.getElementById('sender-address').getBoundingClientRect();
+        const scale = p.width / Number.parseFloat(page.style.width);
+        return { x: (b.left - p.left) / scale, y: (b.top - p.top) / scale };
+    });
+    await expectNearMm((await senderXY()).x, 8); await expectNearMm((await senderXY()).y, 8);
+    await setXY(popup, 30, 55);
+    await expectNearMm((await senderXY()).x, 8); await expectNearMm((await senderXY()).y, 8);
+    await assertXY(popup, 30, 55);
+    await popup.locator('#show-sender').uncheck();
+    assert.equal(await popup.locator('#sender-address').boundingBox(), null);
+    await popup.locator('#show-sender').check();
+    assert.equal(await popup.locator('#sender-address').isVisible(), true);
+    await popup.emulateMedia({ media: 'print' });
+    assert.equal(await popup.locator('#sender-address').isVisible(), true);
+    assert.equal(await popup.locator('.toolbar').isVisible(), false);
+    await popup.emulateMedia({ media: 'screen' });
+    await popup.locator('#save-settings').click();
+    const stored = await popup.evaluate(() => JSON.stringify(Object.fromEntries(Object.entries(localStorage))));
+    assert.doesNotMatch(stored, /Example Sender|EXAMPLE-文字|sender-address/);
+    await popup.evaluate(() => { window.printCalls = 0; window.print = () => window.printCalls++; window.confirm = () => true; });
+    await popup.locator('#sender-input').fill('X'.repeat(101));
+    await popup.locator('#print').click();
+    assert.equal(await popup.evaluate(() => window.printCalls), 0);
+    assert.match(await popup.locator('#status').textContent(), /Sender address/);
+    await popup.locator('#show-sender').uncheck();
+    await popup.locator('#print').click(); assert.equal(await popup.evaluate(() => window.printCalls), 1);
+    assert.deepEqual(unexpected, []);
+});
+
+test('sender cache is manager-scoped with trusted click Save/Clear and automatic recall in the next popup', async t => {
+    const key = 'ebay-web-assistant:sender-address:v1';
+    const { page, unexpected } = await fixture(t, { gmCache: { [key]: 'Example Sender\nPO BOX 000' } });
+    const popup = await openPopup(page);
+    await popup.waitForFunction(() => !document.getElementById('save-sender').disabled);
+    assert.equal(await popup.locator('#sender-input').inputValue(), 'Example Sender\nPO BOX 000');
+    assert.equal(await popup.locator('#sender-address').isVisible(), true);
+    const edited = 'Example Return\nEXAMPLE-文字 & <img src=x>';
+    await popup.locator('#sender-input').fill(edited);
+    await popup.locator('#save-sender').evaluate(button => button.click()); // untrusted synthetic click
+    assert.equal(await page.evaluate(key => window.__gmCache[key], key), 'Example Sender\nPO BOX 000');
+    await popup.locator('#save-sender').click(); // trusted browser input
+    assert.equal(await page.evaluate(key => window.__gmCache[key], key), edited);
+    await popup.close();
+    const again = await openPopup(page, '#primary span:first-child');
+    await again.waitForFunction(() => !document.getElementById('save-sender').disabled);
+    assert.equal(await again.locator('#sender-address').textContent(), edited);
+    assert.equal(await again.locator('#show-sender').isChecked(), true);
+    await again.locator('#clear-sender').evaluate(button => button.click());
+    assert.equal(await page.evaluate(key => window.__gmCache[key], key), edited);
+    await again.locator('#clear-sender').click();
+    assert.equal(await page.evaluate(key => Object.hasOwn(window.__gmCache, key), key), false);
+    assert.equal(await again.locator('#sender-address').boundingBox(), null);
+    assert.equal(await again.locator('#sender-input').inputValue(), '');
+    assert.deepEqual(unexpected, []);
+});
+
+test('optional code-only unsigned aviation SVG prints with signature line, no remote asset, preserves rotation', async t => {
+    const { page, unexpected } = await fixture(t);
+    const popup = await openPopup(page, '#primary span:first-child');
+    assert.equal(await popup.locator('#show-aviation').isChecked(), false);
+    assert.equal(await popup.locator('#aviation-declaration').isVisible(), false);
+    await setXY(popup, 30, 35);
+    await popup.locator('#show-aviation').check();
+    assert.equal(await popup.locator('#aviation-declaration').isVisible(), true);
+    assert.equal(await popup.locator('#aviation-declaration svg').getAttribute('viewBox'), '0 0 391 146');
+    assert.equal(await popup.locator('#aviation-declaration line').getAttribute('stroke-dasharray'), '5 2.5');
+    const declaration = (await popup.locator('#aviation-declaration svg').textContent()).replace(/\s+/g, ' ').trim();
+    assert.match(declaration, /Aviation Security and Dangerous Goods Declaration\*/);
+    assert.match(declaration, /Sign here:/);
+    assert.match(declaration, /\*I, the sender, acknowledge that this article may be carried by air and will be subject to aviation security and clearing procedures, and I declare that it does not contain any dangerous or prohibited goods, explosive or incendiary devices\. A false declaration is a criminal offence\./);
+    assert.match(declaration, /If this declaration is not signed this article cannot be carried by air/);
+    const textFits = await popup.locator('#aviation-declaration svg text').evaluateAll(nodes => nodes.every(node => {
+        const box = node.getBBox();
+        return box.x >= 0 && box.y >= 0 && box.x + box.width <= 391 && box.y + box.height <= 146;
+    }));
+    assert.equal(textFits, true, 'declaration text should fit inside the drawing');
+    await assertXY(popup, 30, 35);
+    await popup.emulateMedia({ media: 'print' });
+    assert.equal(await popup.locator('.toolbar').isVisible(), false);
+    assert.equal(await popup.locator('#aviation-declaration').isVisible(), true);
+    const pdf = await popup.pdf({ preferCSSPageSize: true, printBackground: true });
+    assert.equal(pdf.subarray(0, 4).toString(), '%PDF'); assert.ok(pdf.length > 1000);
+    await popup.emulateMedia({ media: 'screen' });
+    await popup.locator('#aviation-declaration svg').click({ button: 'right' });
+    assert.equal(await popup.locator('#show-aviation').isChecked(), false);
+    assert.equal(await popup.locator('#aviation-declaration').boundingBox(), null);
+    await assertXY(popup, 30, 35);
+    assert.deepEqual(unexpected, []);
 });

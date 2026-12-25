@@ -1,12 +1,14 @@
 // ==UserScript==
 // @name         eBay Web Assistant
 // @namespace    urn:ebay-web-assistant:lawrenceoz
-// @version      1.4.0-rc.3
+// @version      1.4.0-rc.4
 // @description  Local shipping-address print previews for eBay Australia.
 // @author       LawrenceOZ
 // @license      GPL-3.0-only
 // @match        https://www.ebay.com.au/mesh/ord/details*
-// @grant        none
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_deleteValue
 // @run-at       document-end
 // ==/UserScript==
 
@@ -19,7 +21,7 @@
 
     const FIELDS = '.tooltip__host.clickable';
     const COPY_BUTTON = 'button[aria-label="Copy address to clipboard."]';
-    const STORAGE_KEY = 'ebay-web-assistant:print-settings:v1';
+    const SENDER_CACHE_KEY = 'ebay-web-assistant:sender-address:v1';
     const AU_STATES = {
         'new south wales': 'NSW', nsw: 'NSW',
         victoria: 'VIC', vic: 'VIC',
@@ -39,6 +41,18 @@
         return String(value ?? '').replace(/&/g, '&amp;')
             .replace(/</g, '&lt;').replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    // Sender addresses are the seller's own optional text. Validate the same
+    // bounded plain-text format in the preview and before any cache write.
+    function normalizeSenderAddress(value) {
+        if (typeof value !== 'string' || value.length > 1000) return null;
+        const lines = value.replace(/\r\n?/g, '\n').replace(/\t/g, ' ')
+            .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '')
+            .split('\n').map(line => line.trim()).filter(Boolean);
+        const address = lines.join('\n');
+        if (lines.length > 6 || lines.some(line => line.length > 100) || address.length > 420) return null;
+        return address;
     }
 
     // Only deduplicate when the eBay street text clearly contains a separated
@@ -133,11 +147,13 @@
 [hidden] { display: none !important; }
 html, body { margin: 0; padding: 0; font-family: Arial, sans-serif; }
 body { background: #ddd; color: #111; }
-.toolbar { position: sticky; top: 0; z-index: 5; background: #fff; box-shadow: 0 1px 4px #777; padding: 10px 12px; }
+.toolbar { position: sticky; top: 0; z-index: 5; background: #fff; box-shadow: 0 1px 4px #777; padding: 10px 12px; max-height: 50vh; overflow: auto; }
 .toolbar h1 { font-size: 17px; margin: 0 0 8px; }
 .controls { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; }
 .control { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
-.control select, .control input, .control button, .action { font: 14px Arial, sans-serif; min-height: 30px; }
+.control select, .control input, .control button, .control textarea, .action { font: 14px Arial, sans-serif; min-height: 30px; }
+#sender-input { width: 240px; resize: vertical; }
+#sender-cache-status { font-size: 12px; color: #444; margin: 5px 0 0; }
 input[type=number] { width: 80px; }
 input[type=file] { max-width: 250px; }
 .help { font-size: 12px; margin: 8px 0 0; color: #444; }
@@ -145,6 +161,7 @@ input[type=file] { max-width: 250px; }
 #status[data-warning="true"] { color: #a12816; font-weight: bold; }
 #preview { padding: 15px; overflow: auto; }
 #page { position: relative; margin: 0 auto; width: 210mm; height: 297mm; background: white; box-shadow: 0 2px 12px #999; overflow: hidden; }
+#sender-address { position: absolute; top: 8mm; left: 8mm; max-width: min(80mm, 45%); font: 10pt/1.35 Arial, Helvetica, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; }
 #addresses { position: absolute; top: 120mm; left: 26mm; width: max-content; max-width: 175mm;
     font-family: Arial, Helvetica, sans-serif; font-size: 16pt; font-weight: bold; color: #111; line-height: 1.5;
     user-select: text; transform-origin: center center; overflow-wrap: anywhere; }
@@ -157,6 +174,8 @@ input[type=file] { max-width: 250px; }
     color: white; border: 0; border-radius: 4px; font: 12px Arial, sans-serif; cursor: grab; touch-action: none; user-select: none; }
 #dragHandle:active { cursor: grabbing; }
 #local-image { display: block; max-width: 64mm; max-height: 24mm; width: auto; height: auto; object-fit: contain; margin: 2mm 0 0 1em; }
+#aviation-declaration { width: 64mm; max-width: 100%; margin: 2mm 0 0 1em; color: black; background: white; }
+#aviation-declaration svg { display: block; width: 100%; height: auto; }
 @media print {
     html, body { margin: 0; padding: 0; background: white; }
     #preview { padding: 0; overflow: visible; }
@@ -190,8 +209,8 @@ input[type=file] { max-width: 250px; }
             </label>
             <label class="control" for="layout">Starting layout
                 <select id="layout">
-                    <option value="general">General · centered</option>
-                    <option value="original">Original · legacy offsets</option>
+                    <option value="original" selected>Original · original offsets</option>
+                    <option value="general">Centered · alternative</option>
                 </select>
             </label>
             <label class="control" for="rotation">Orientation
@@ -203,6 +222,14 @@ input[type=file] { max-width: 250px; }
             <label class="control" for="position-y">Y · from top (mm)
                 <input id="position-y" type="number" min="-420" max="420" step="0.1" value="0">
             </label>
+            <label class="control" for="show-sender">Sender address on print
+                <input id="show-sender" type="checkbox" checked>
+            </label>
+            <label class="control" for="sender-input">Sender / return address (not recipient)
+                <textarea id="sender-input" rows="3" autocomplete="off" spellcheck="false" placeholder="Enter your sender address"></textarea>
+            </label>
+            <button id="save-sender" class="action" type="button" disabled>Remember sender address</button>
+            <button id="clear-sender" class="action" type="button" disabled>Clear saved sender</button>
             <label class="control" for="show-phone">Phone on this print
                 <input id="show-phone" type="checkbox" ${data.phone ? '' : 'disabled'}>
             </label>
@@ -222,6 +249,9 @@ input[type=file] { max-width: 250px; }
                     <option value="fragile">Fragile</option>
                 </select>
             </label>
+            <label class="control" for="show-aviation">Aviation declaration (unsigned)
+                <input id="show-aviation" type="checkbox">
+            </label>
             <label class="control" for="local-file">Optional local image
                 <input id="local-file" type="file" accept="image/png,image/jpeg,image/webp">
             </label>
@@ -230,11 +260,13 @@ input[type=file] { max-width: 250px; }
             <button id="reset-position" class="action" type="button">Reset position</button>
             <button id="print" class="action" type="button">Print</button>
         </div>
-        <p class="help">X and Y are the visible address block’s left/top offsets on the paper, including rotation. Drag to adjust; double-click the address block to center/reset; Esc restores the starting position. Phone, note, label and image are off until selected for this print. Right-click an eBay identifier line or another optional printed item to hide that item only. Save layout saves only generic paper, font and placement settings. Printer margins vary; confirm the preview before printing.</p>
+        <p class="help">Original uses the original recipient offsets; double-click to center on the normal/rotated axis, then double-click again to restore; Esc resets. X/Y measure the visible recipient block. The optional sender is separate at the top left; only remember your own sender address on a trusted browser and verify recalled text is current. Phone, note, handling label, declaration and image start off for every print. Verify carrier requirements before using the unsigned aviation declaration, and sign it yourself only when truthful. Right-click an optional printed item to hide it. Save layout stores generic geometry only. Confirm the preview and printer margins before printing.</p>
+        <p id="sender-cache-status" role="status" aria-live="polite">Sender recall requires userscript-manager storage. The preview works without caching if it is unavailable.</p>
         <p id="status" role="status" aria-live="polite"></p>
     </section>
     <main id="preview">
         <div id="page" data-initial-rotation="${rotated ? 90 : 0}">
+            <div id="sender-address" hidden></div>
             <div id="addresses">
                 <button id="dragHandle" type="button" tabindex="-1">Drag</button>
                 <div id="handling-label" class="hideable" hidden></div>
@@ -244,11 +276,32 @@ input[type=file] { max-width: 250px; }
                 ${identifierLines}
                 ${streetLines}
                 <div class="locality">${escapeHTML(data.suburb)}, ${escapeHTML(data.state)} ${escapeHTML(data.postcode)}</div>
+                <div id="aviation-declaration" class="forsign" hidden>
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 391 146" role="img" aria-label="Unsigned aviation security and dangerous goods declaration">
+                        <rect x="0" y="0" width="391" height="146" fill="white"/>
+                        <g font-family="Arial, Helvetica, sans-serif" fill="black">
+                            <text x="3" y="15" font-size="13" font-weight="bold">Aviation Security and Dangerous Goods Declaration*</text>
+                            <text x="3" y="63" font-size="12" font-weight="bold">Sign here:</text>
+                            <line x1="68" y1="64" x2="351" y2="64" stroke="black" stroke-width="1.3" stroke-dasharray="5 2.5"/>
+                            <g stroke="black" stroke-width="1.4" fill="none" stroke-linejoin="round" transform="translate(357 45)">
+                                <path d="M3 16 L7 8 L20 0 L24 4 L11 17 L3 16 Z"/>
+                                <path d="M7 8 L11 17 M17 3 L21 7 M3 16 L1 20"/>
+                            </g>
+                            <text x="3" y="82" font-size="10.4">
+                                <tspan x="3" y="82">*I, the sender, acknowledge that this article may be carried by air and will be</tspan>
+                                <tspan x="3" y="94">subject to aviation security and clearing procedures, and I declare that it does</tspan>
+                                <tspan x="3" y="106">not contain any dangerous or prohibited goods, explosive or incendiary devices.</tspan>
+                                <tspan x="3" y="118">A false declaration is a criminal offence.</tspan>
+                            </text>
+                            <text x="3" y="138" font-size="11.2" font-weight="bold">If this declaration is not signed this article cannot be carried by air</text>
+                        </g>
+                    </svg>
+                </div>
                 <img id="local-image" class="forsign" alt="Local print image" hidden>
             </div>
         </div>
     </main>
-<script nonce="${nonce}">(${popupController.toString()})();</script>
+<script nonce="${nonce}">const normalizeSenderAddress = ${normalizeSenderAddress.toString()};(${popupController.toString()})();</script>
 </body>
 </html>`;
     }
@@ -273,6 +326,7 @@ input[type=file] { max-width: 250px; }
         };
         const status = $('status');
         let width = 210, height = 297, rotation = 0, startX = 0, startY = 0;
+        let startOrigin = null;
         let centered = false, dragging = false, imageUrl = null, savedCalibration = null;
         const round = n => Math.round(n * 10) / 10;
         const valid = (n, min, max) => Number.isFinite(n) && n >= min && n <= max;
@@ -333,12 +387,28 @@ input[type=file] { max-width: 250px; }
             // Allow for sub-pixel millimetre rounding; ignore the drag handle.
             return b.left < p.left - 1 || b.right > p.right + 1 || b.top < p.top - 1 || b.bottom > p.bottom + 1;
         }
+        function geometryWarning() {
+            if (isOffPage()) return 'Some content extends outside the selected paper. Adjust position, font, or orientation before printing.';
+            const sender = $('sender-address');
+            if (!sender.hidden) {
+                const p = page.getBoundingClientRect(), s = sender.getBoundingClientRect(), b = block.getBoundingClientRect();
+                if (s.left < p.left - 1 || s.right > p.right + 1 || s.top < p.top - 1 || s.bottom > p.bottom + 1) {
+                    return 'Sender address extends outside the selected paper. Review the text or paper size before printing.';
+                }
+                if (s.left < b.right && s.right > b.left && s.top < b.bottom && s.bottom > b.top) {
+                    return 'Sender and recipient addresses overlap. Adjust recipient position or paper size before printing.';
+                }
+            }
+            return '';
+        }
         function checkBounds() {
-            if (isOffPage()) message('Some content extends outside the selected paper. Adjust position, font, or orientation before printing.', true);
+            const warning = geometryWarning();
+            if (warning) message(warning, true);
             else if (status.dataset.warning === 'true') message('');
         }
         function restore() {
-            moveToVisible(startX, startY);
+            if (startOrigin) setPosition(startOrigin.left, startOrigin.top);
+            else moveToVisible(startX, startY);
             centered = false;
             checkBounds();
         }
@@ -353,14 +423,16 @@ input[type=file] { max-width: 250px; }
             checkBounds();
         }
         function setStartingPosition(paper, preset) {
+            startOrigin = null;
             if (savedCalibration && savedCalibration.paper === paper && savedCalibration.preset === preset &&
                 savedCalibration.width === width && savedCalibration.height === height && savedCalibration.rotation === rotation) {
                 moveToVisible(savedCalibration.x, savedCalibration.y);
             } else if (preset === 'original') {
                 // Exact old A4 CSS origin, proportionally adapted for other paper.
-                setPosition(round(26 * width / 210), round((rotation ? 70 : 120) * height / 297));
+                startOrigin = { left: round(26 * width / 210), top: round((rotation ? 70 : 120) * height / 297) };
+                setPosition(startOrigin.left, startOrigin.top);
             } else {
-                // Neutral preview starts centered on the visible address box.
+                // The optional Centered alternative centers the visible address box.
                 // Clamp to a small margin when content is too large to fit; the
                 // bounds warning stays visible, never silently auto-shrink.
                 const p = page.getBoundingClientRect(), b = block.getBoundingClientRect();
@@ -389,7 +461,7 @@ input[type=file] { max-width: 250px; }
             block.style.fontSize = font + 'pt';
             block.style.transform = rotation ? 'rotate(90deg)' : 'none';
             block.style.maxWidth = Math.min(rotation ? height - 12 : width - 12, 175) + 'mm';
-            if (reset) setStartingPosition(paper, validPreset($('layout').value) ? $('layout').value : 'general');
+            if (reset) setStartingPosition(paper, validPreset($('layout').value) ? $('layout').value : 'original');
             else if (previous && Number.isFinite(previous.x) && Number.isFinite(previous.y)) moveToVisible(previous.x, previous.y);
             else syncPosition();
             message('');
@@ -407,7 +479,13 @@ input[type=file] { max-width: 250px; }
                 if (valid(saved.width, 75, 420)) $('paper-width').value = saved.width;
                 if (valid(saved.height, 75, 420)) $('paper-height').value = saved.height;
                 if (valid(saved.font, 8, 30)) $('font-size').value = saved.font;
-                if (validPreset(saved.preset)) $('layout').value = saved.preset;
+                // Centered was the old default, so a legacy stored general
+                // preset is not evidence that it was explicitly selected.
+                // Keep its calibration available when the seller chooses it,
+                // but start with Original unless a new explicit save exists.
+                if (saved.preset === 'original' || (saved.layoutVersion === 2 && validPreset(saved.preset))) {
+                    $('layout').value = saved.preset;
+                }
                 if (validPaper(saved.paper) && validPreset(saved.preset) &&
                     valid(saved.width, 75, 420) && valid(saved.height, 75, 420) &&
                     saved.placement && [0, 90].includes(saved.placement.rotation) &&
@@ -423,19 +501,20 @@ input[type=file] { max-width: 250px; }
             const position = typedPosition();
             if (!position || !applyPaper({ reset: false })) return;
             moveToVisible(position.x, position.y);
-            const preset = validPreset($('layout').value) ? $('layout').value : 'general';
+            const preset = validPreset($('layout').value) ? $('layout').value : 'original';
             const paper = $('paper').value;
             try {
                 // Whitelist generic numbers and layout enums ONLY. The per-print
                 // phone, note/label selections and image are never persisted.
                 localStorage.setItem(storageKey, JSON.stringify({
-                    paper, width, height, font: Number($('font-size').value), preset,
+                    paper, width, height, font: Number($('font-size').value), preset, layoutVersion: 2,
                     placement: { x: position.x, y: position.y, rotation }
                 }));
                 savedCalibration = { paper, preset, width, height, rotation, ...position };
                 ({ x: startX, y: startY } = visiblePosition());
+                startOrigin = null;
                 centered = false;
-                if (!isOffPage()) message('Paper, font and placement saved for this orientation on this browser.');
+                if (!geometryWarning()) message('Paper, font and placement saved for this orientation on this browser.');
                 else checkBounds();
             } catch (_) {
                 message('Settings could not be saved in this browser; printing still works.', true);
@@ -463,6 +542,27 @@ input[type=file] { max-width: 250px; }
                 $('phone-number').hidden = $('show-phone').disabled || !$('show-phone').checked;
             });
         }
+        function applySender() {
+            const sender = $('sender-address'), input = $('sender-input'), show = $('show-sender').checked;
+            const text = normalizeSenderAddress(input.value);
+            // The sender is independent of the recipient transform/drag.
+            sender.textContent = text === null ? '' : text;
+            sender.hidden = !show || !text;
+            if (show && text === null) {
+                message('Sender address: use at most 6 lines, 100 characters per line and 420 characters total.', true);
+                return false;
+            }
+            checkBounds();
+            return true;
+        }
+        function applyAviation() {
+            preservePlacement(() => {
+                $('aviation-declaration').hidden = !$('show-aviation').checked;
+            });
+        }
+        $('show-sender').addEventListener('change', () => { message(''); applySender(); });
+        $('sender-input').addEventListener('input', () => { message(''); applySender(); });
+        $('show-aviation').addEventListener('change', applyAviation);
 
         $('delivery-template').addEventListener('change', () => applyTemplate('delivery-template', 'delivery-note', deliveryTemplates));
         $('handling-template').addEventListener('change', () => applyTemplate('handling-template', 'handling-label', handlingTemplates));
@@ -550,7 +650,10 @@ input[type=file] { max-width: 250px; }
             if (!optional) return;
             event.preventDefault();
             if (optional.id === 'local-image') removeImage();
-            else if (optional.id === 'delivery-note') {
+            else if (optional.id === 'aviation-declaration') {
+                $('show-aviation').checked = false;
+                applyAviation();
+            } else if (optional.id === 'delivery-note') {
                 $('delivery-template').value = 'none';
                 applyTemplate('delivery-template', 'delivery-note', deliveryTemplates);
             } else if (optional.id === 'handling-label') {
@@ -570,9 +673,10 @@ input[type=file] { max-width: 250px; }
         $('reset-position').addEventListener('click', restore);
         $('print').addEventListener('click', () => {
             const position = typedPosition();
-            if (!position || !applyPaper({ reset: false })) return;
+            if (!position || !applyPaper({ reset: false }) || !applySender()) return;
             moveToVisible(position.x, position.y);
-            if (isOffPage() && !window.confirm('Some content lies outside the selected paper. Print anyway?')) return;
+            const warning = geometryWarning();
+            if (warning && !window.confirm(warning + ' Print anyway?')) return;
             window.print();
         });
         window.addEventListener('beforeprint', checkBounds);
@@ -582,11 +686,79 @@ input[type=file] { max-width: 250px; }
         // Per-print phone, label, note and image start off, even when migrating settings.
         // Explicit eBay identifier rows remain visible until individually hidden.
         $('show-phone').checked = false;
+        $('show-sender').checked = true;
+        $('show-aviation').checked = false;
         $('delivery-template').value = $('handling-template').value = 'none';
         applyTemplate('delivery-template', 'delivery-note', deliveryTemplates);
         applyTemplate('handling-template', 'handling-label', handlingTemplates);
         applyPhone();
         applyPaper();
+        applySender();
+        document.documentElement.dataset.senderReady = 'true';
+    }
+
+    // Sender cache uses the userscript manager's own storage, never the
+    // page-origin localStorage. Bind directly to the exact popup document;
+    // do not expose a cross-window message or privileged global function.
+    function senderCacheAvailable() {
+        return typeof GM_getValue === 'function' && typeof GM_setValue === 'function' && typeof GM_deleteValue === 'function';
+    }
+
+    function bindSenderCache(popup, blobUrl) {
+        let doc;
+        try {
+            doc = popup.document;
+            if (doc.URL !== blobUrl || doc.documentElement?.dataset.senderReady !== 'true') return false;
+        } catch (_) { return false; }
+        const input = doc.getElementById('sender-input'), save = doc.getElementById('save-sender');
+        const clear = doc.getElementById('clear-sender'), status = doc.getElementById('sender-cache-status');
+        if (!input || !save || !clear || !status) return false;
+        const notifyInput = () => {
+            const event = doc.createEvent('Event');
+            event.initEvent('input', true, false);
+            input.dispatchEvent(event);
+        };
+        try {
+            const cached = normalizeSenderAddress(GM_getValue(SENDER_CACHE_KEY, ''));
+            if (cached && !input.value.trim()) {
+                input.value = cached;
+                notifyInput();
+            }
+            status.textContent = 'Sender cache is ready. Remember only your own sender address in this userscript manager.';
+        } catch (_) {
+            status.textContent = 'Saved sender address could not be read. You may still enter it for this print.';
+        }
+        save.disabled = clear.disabled = false;
+        const trustedCurrent = event => {
+            if (!event.isTrusted || popup.closed) return false;
+            try { return popup.document === doc && doc.URL === blobUrl; }
+            catch (_) { return false; }
+        };
+        save.addEventListener('click', event => {
+            if (!trustedCurrent(event)) return;
+            const address = normalizeSenderAddress(input.value);
+            if (!address) { status.textContent = 'Enter a valid sender address, or use Clear saved sender.'; return; }
+            try {
+                GM_setValue(SENDER_CACHE_KEY, address);
+                input.value = address;
+                notifyInput();
+                status.textContent = 'Sender address remembered in this userscript manager.';
+            } catch (_) {
+                status.textContent = 'Sender address could not be remembered; this preview is unchanged.';
+            }
+        });
+        clear.addEventListener('click', event => {
+            if (!trustedCurrent(event)) return;
+            input.value = '';
+            notifyInput();
+            try {
+                GM_deleteValue(SENDER_CACHE_KEY);
+                status.textContent = 'Saved sender address cleared.';
+            } catch (_) {
+                status.textContent = 'Could not clear the saved cache. Clear this script’s storage in your userscript manager.';
+            }
+        });
+        return true;
     }
 
     function openPrintPopup(source, copyMode) {
@@ -613,6 +785,14 @@ input[type=file] { max-width: 250px; }
                 URL.revokeObjectURL(url);
             }
         }, 2000);
+        if (senderCacheAvailable()) {
+            let attempts = 0;
+            // A Blob document navigates asynchronously. Keep this short-lived
+            // polling separate from the existing Blob URL cleanup.
+            const ready = setInterval(() => {
+                if (popup.closed || ++attempts > 100 || bindSenderCache(popup, url)) clearInterval(ready);
+            }, 100);
+        }
         return true;
     }
 
