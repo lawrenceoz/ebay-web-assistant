@@ -1,5 +1,7 @@
 # eBay Web Assistant
 
+[![Userscript tests](https://github.com/lawrenceoz/ebay-web-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/lawrenceoz/ebay-web-assistant/actions/workflows/ci.yml)
+
 **Preview release candidate · v1.4.0-rc.1 (experimental)**
 
 A lightweight userscript that turns a shipping address on an eBay Australia order-details page into a printable preview, without copying buyer information into a third-party service.
@@ -39,7 +41,7 @@ The preview preserves names and street casing; recognized Australian states are 
 ## Supported scope and limitations
 
 - Current selector scope is the legacy eBay Australia shipping-address markup inherited from the original script. Other regions, international address formats, seller hub redesigns and additional account configurations are not supported by this candidate.
-- Actual eBay DOM, browser extension installation and a physical printer have not yet been verified. The dependency-free synthetic tests passed; real-browser tests are prepared but pending due to the unavailable Chromium executable in the development environment. See [TESTING.md](./TESTING.md).
+- Actual eBay DOM, browser extension installation and a physical printer have not yet been verified. The dependency-free synthetic tests and Chromium-based synthetic-page browser tests passed in [GitHub Actions](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51799535113). See [TESTING.md](./TESTING.md).
 - The layout uses millimetres and CSS paper sizes, but browsers and drivers may override them or have a non-printable margin. Long names, large fonts and rotated layouts can require manual positioning. Do not send a parcel without checking the destination.
 - A4 remains the default. Small envelopes may need a smaller font or a normal orientation.
 - The default delivery note and rotated “PLEASE DO NOT BEND” label are inherited from the original script. Hide optional sections when they do not apply.
@@ -61,7 +63,7 @@ Node.js 20+ is required for development. The two test suites use fabricated orde
 
 ## Release status and license
 
-This is an experimental source preview, not a stable release. Browser automation, live eBay integration and physical printing still need verification. See the [release checklist](./RELEASE-CHECKLIST.md).
+This is an experimental source preview, not a stable release. Synthetic browser automation has passed in CI; live eBay integration and physical printing still need verification. See the [release checklist](./RELEASE-CHECKLIST.md).
 
 The published source and project documentation are licensed under the [GNU General Public License v3.0 only](./LICENSE) (GPL-3.0-only).
 

@@ -25,9 +25,9 @@ If a compatible Chromium executable is already installed, set `CHROMIUM_PATH` to
 
 - Node.js syntax check passed.
 - **14/14 synthetic integration tests passed.**
-- The separate 12-test Playwright suite is present, but **not browser-validated here**: the development environment supplied a Chromium launcher without its executable, so browser initialization failed before the tests could run. This is not a claim that the browser tests pass.
+- The separate Playwright suite could not launch Chromium in the local development environment, but it subsequently passed in the clean GitHub Actions Chromium environment using intercepted synthetic fixtures.
 - No real eBay order and no printer were accessed; no real buyer information was included.
-- The planned GitHub Actions workflow was prepared, not executed.
+- [GitHub Actions run 51799535113](https://github.com/lawrenceoz/ebay-web-assistant/actions/runs/51799535113) succeeded for commit `85cf2ef`, including the syntax check, synthetic tests, and Chromium browser suite.
 
 ## Manual acceptance before a stable release
 
