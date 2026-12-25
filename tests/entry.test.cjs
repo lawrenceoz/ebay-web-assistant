@@ -159,11 +159,11 @@ class SyntheticDocument extends EventTarget {
         const rect = (left,top,width,height) => ({left,top,width,height,right:left+width,bottom:top+height});
         if (el.id === 'page') return rect(0,0,mm(el.style.width || '210mm')*scale,mm(el.style.height || '297mm')*scale);
         if (el.id === 'sender-address') return rect(10*scale,10*scale,120,14*e('sender-text').textContent.split('\n').length);
+        if (el.id === 'local-image') return el.hidden ? rect(0,0,0,0) : rect(mm(el.style.left)*scale,mm(el.style.top)*scale,mm(el.style.width)*scale,mm(el.style.height)*scale);
         if (el.id === 'addresses') {
             let left = mm(el.style.left || '26mm')*scale, top = mm(el.style.top || '120mm')*scale;
             const fontScale = Number.parseFloat(el.style.fontSize || '16') / 16;
-            const image = e('local-image'), imageHeight = image?.hidden ? 0 : (image?.naturalHeight || 0);
-            let width = 205*fontScale, height = (100 + (['phone-number','recipient-country','delivery-note','handling-label'].filter(id=>!e(id)?.hidden).length + el.querySelectorAll('.ebay-identifier').filter(row=>!row.hidden).length)*20)*fontScale + imageHeight + (e('aviation-declaration')?.hidden ? 0 : 90);
+            let width = 205*fontScale, height = (100 + (['phone-number','recipient-country','delivery-note','handling-label'].filter(id=>!e(id)?.hidden).length + el.querySelectorAll('.ebay-identifier').filter(row=>!row.hidden).length)*20)*fontScale + (e('aviation-declaration')?.hidden ? 0 : 90);
             if (el.style.transform === 'rotate(90deg)') { left += (width-height)/2; top += (height-width)/2; [width,height]=[height,width]; }
             return rect(left,top,width,height);
         }
@@ -239,7 +239,7 @@ function syntheticEntry({ fields = defaultFields, second = null, phone = '0000 0
     let copyMode=true;
     function click(target=copy,type='dblclick',trusted=true){copyMode=Boolean(target.closest(copySelector));const e=event(target,{isTrusted:trusted});document.fire(type,e);return e;}
     function state(){
-        const ids=['page','addresses','dragHandle','status','paper','paper-width','paper-height','font-size','rotation','layout','position-x','position-y','show-phone','phone-number','show-id','show-country','recipient-country','delivery-template','delivery-note','handling-template','handling-label','width-control','height-control','paper-rule','local-image','local-file','show-sender','sender-address','sender-label','sender-text','sender-input','remember-settings','clear-settings','calibration-state','sender-cache-status','show-aviation','aviation-declaration','remove-image','reset-position','print'];
+        const ids=['page','addresses','dragHandle','status','paper','paper-width','paper-height','font-size','rotation','layout','position-x','position-y','show-phone','phone-number','show-id','show-country','recipient-country','delivery-template','delivery-note','delivery-icon','delivery-text','handling-template','handling-label','handling-icon','handling-text','width-control','height-control','paper-rule','local-image','local-file','show-sender','sender-address','sender-label','sender-text','sender-input','remember-settings','clear-settings','calibration-state','sender-cache-status','show-aviation','aviation-declaration','remove-image','reset-position','print'];
         const e=Object.fromEntries(ids.map(id=>[id,popupDoc.getElementById(id)]));
         return {e,window:popup,document:popupDoc,calls,identifiers:e.addresses.querySelectorAll('.ebay-identifier'),streets:e.addresses.querySelectorAll('.street-line'),recipient:popupDoc.getElementById('recipient-name'),gm:gmStore,stored:()=>JSON.parse(JSON.stringify(gmStore?.get(CACHE_KEY)||{}))};
     }
@@ -614,10 +614,54 @@ test('local image requires opt-in and valid MIME/size, replacement preserves rot
     assert.deepEqual(calls.revoked, ['blob:local-file', 'blob:local-file']);
 });
 
+test('sender-area local image stays independent, fits or omits safely, and recovers after repositioning', async () => {
+    const entry = syntheticEntry(); entry.click(entry.copy);
+    const {e, calls, stored, window, document} = popupHarness(await entry.html());
+    const img = e['local-image'];
+    assert.equal(img.parentNode, e.page);
+    const rect = () => img.getBoundingClientRect();
+    const close = (actual, expected) => assert.ok(Math.abs(actual-expected)<0.1, actual+' != '+expected);
+    e['local-file'].files = [{type:'image/png',size:100}];
+    e['local-file'].fire('change');
+    assert.equal(img.hidden,true);assert.match(e.status.textContent,/Local image is loading/);
+    e.print.fire('click');assert.equal(calls.print,0);assert.match(e.status.textContent,/Local image is loading/);
+    img.naturalWidth=600; img.naturalHeight=180; img.onload();
+    assert.equal(img.hidden,false); close(rect().left,37.8);close(rect().top,37.8);
+    assertXY(e,26,120);
+    e['sender-input'].value='Example Return\nSample PO BOX 000';
+    e['sender-input'].fire('input');
+    close(rect().top,e['sender-address'].getBoundingClientRect().bottom+7.56);
+    const start=rect();
+    e['show-aviation'].checked=true;e['show-aviation'].fire('change');
+    assert.deepEqual(rect(),start);assertXY(e,26,120);
+    e['show-sender'].checked=false;e['show-sender'].fire('change');
+    close(rect().top,37.8);assert.equal(img.hidden,false);
+    setXY(e,10,10);
+    assert.equal(img.hidden,true);assert.match(e.status.textContent,/Local image cannot fit safely/);
+    window.fire('beforeprint');assert.equal(img.hidden,true);
+    setXY(e,26,120);assert.equal(img.hidden,false);close(rect().top,37.8);
+    const right=event(img);img.fire('contextmenu',right);
+    assert.equal(right.prevented,true);assert.equal(img.hidden,true);assert.equal(img.src,undefined);
+    assert.equal(e['show-aviation'].checked,true);assertXY(e,26,120);
+    assert.deepEqual(calls.revoked,['blob:local-file']);assert.deepEqual(stored(),{});
+    e['local-file'].files = [{type:'image/png',size:100}];
+    e['local-file'].fire('change'); const lateLoad=img.onload;
+    e['remove-image'].fire('click');lateLoad();
+    assert.equal(img.hidden,true);assert.equal(img.src,undefined);
+    e['local-file'].files = [{type:'image/png',size:100}];
+    e['local-file'].fire('change');img.onerror();
+    assert.match(e.status.textContent,/could not be opened/);
+    assert.equal(img.hidden,true);assert.equal(img.src,undefined);
+    assert.deepEqual(calls.revoked,['blob:local-file','blob:local-file','blob:local-file']);
+});
+
 test('phone preference may persist, but predefined shipping instructions never persist', async () => {
     const entry = syntheticEntry(); entry.click(entry.first); const html = await entry.html();
     const { e, stored } = popupHarness(html, { saved: { paper: 'DL', font: 12, note: 'not a supported setting', phone: true, showPhone: true, handling: 'no-bend' } });
     assert.equal(e['delivery-note'].hidden, true); assert.equal(e['handling-label'].hidden, true); assert.equal(e['phone-number'].hidden, true);
+    assert.equal(e['delivery-icon'].parentNode,e['delivery-note']);assert.equal(e['handling-icon'].parentNode,e['handling-label']);
+    assert.equal(e['delivery-icon'].getAttribute('aria-hidden'),'true');assert.equal(e['handling-icon'].getAttribute('aria-hidden'),'true');
+    assert.notEqual(e['delivery-icon'].childNodes[0].getAttribute('d'),e['handling-icon'].childNodes[0].getAttribute('d'));
     assert.equal(e.layout.value, 'original'); assert.equal(e.paper.value, 'DL');
     e['show-phone'].checked = true; e['show-phone'].fire('change', { isTrusted: true }); assert.equal(e['phone-number'].hidden, false);
     e['delivery-template'].value = 'ring-bell'; e['delivery-template'].fire('change');

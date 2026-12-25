@@ -358,8 +358,120 @@ test('local image opt-in, rotated placement preserved during replacement, MIME r
     await popup.locator('#local-file').setInputFiles({ name: 'untrusted.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg/>') });
     assert.match(await popup.locator('#status').textContent(), /Choose a PNG/);
     assert.equal(await popup.locator('#local-image').getAttribute('src'), null);
+    await popup.locator('#local-file').setInputFiles({name:'synthetic-corrupt.png',mimeType:'image/png',buffer:Buffer.from('not a raster')});
+    await popup.waitForFunction(()=>document.getElementById('status').textContent.includes('could not be opened'));
+    assert.equal(await popup.locator('#local-image').getAttribute('src'),null);
+    assert.equal(await popup.locator('#remove-image').isVisible(),false);
     assert.deepEqual(unexpected, []);
 });
+test('sender-area image fits or warns independently of recipient, declaration and icon rows in screen and print', async t => {
+    const {page,unexpected}=await fixture(t,{gmCache:{}});
+    // Generated, non-identifying raster image; nothing is read from a user file.
+    const sample=await page.evaluate(()=>{
+        const canvas=document.createElement('canvas');canvas.width=600;canvas.height=180;
+        const ctx=canvas.getContext('2d');ctx.fillStyle='black';ctx.fillRect(0,0,600,180);
+        return canvas.toDataURL('image/png').split(',')[1];
+    });
+    const popup=await openPopup(page);
+    const img=popup.locator('#local-image');
+    assert.equal(await img.evaluate(node=>node.parentElement.id),'page');
+    assert.equal(await popup.locator('#delivery-icon').isVisible(),false);
+    assert.equal(await popup.locator('#handling-icon').isVisible(),false);
+    await popup.locator('#local-file').setInputFiles({name:'synthetic-wide.png',mimeType:'image/png',buffer:Buffer.from(sample,'base64')});
+    await img.waitFor({state:'visible'});
+    const rects=()=>popup.evaluate(()=>{
+        const p=document.getElementById('page'),pr=p.getBoundingClientRect(),scale=pr.width/parseFloat(p.style.width);
+        const box=id=>{
+            const node=document.getElementById(id);if(node.hidden)return null;
+            const r=node.getBoundingClientRect();
+            return {x:(r.left-pr.left)/scale,y:(r.top-pr.top)/scale,w:r.width/scale,h:r.height/scale};
+        };
+        return {image:box('local-image'),sender:box('sender-address'),recipient:box('addresses'),width:parseFloat(p.style.width),height:parseFloat(p.style.height)};
+    });
+    const assertSafe=async({visible=false}={})=>{
+        const {image,sender,recipient,width,height}=await rects();
+        if(!image){
+            assert.equal(visible,false,'image should fit in this arrangement');
+            assert.match(await popup.locator('#status').textContent(),/Local image cannot fit safely/);
+            return;
+        }
+        await expectNearMm(image.x,10);
+        await expectNearMm(image.y,sender?sender.y+sender.h+2:10);
+        assert.ok(image.w<=64.1&&image.h<=24.1&&image.x+image.w<=width-9.8&&image.y+image.h<=height-9.8);
+        assert.ok(image.x+image.w<=recipient.x+0.1||recipient.x+recipient.w<=image.x+0.1||
+            image.y+image.h<=recipient.y+0.1||recipient.y+recipient.h<=image.y+0.1,'image overlaps recipient');
+        assert.ok(Math.abs(image.w/image.h-600/180)<0.08,'image aspect ratio changed');
+    };
+    await assertSafe({visible:true});
+    await popup.locator('#sender-input').fill('Example Return\nSample PO BOX 000');
+    await assertSafe({visible:true});
+    const start=(await rects()).image;
+    await popup.locator('#show-aviation').check();
+    await assertSafe({visible:true});assert.deepEqual((await rects()).image,start);
+    await assertXY(popup,26,120);
+    for(const paper of ['DL','C6','C5','US10','custom','A4']){
+        await popup.locator('#paper').selectOption(paper);
+        if(paper==='custom'){
+            await popup.locator('#paper-width').fill('180');await popup.locator('#paper-height').fill('110');
+            await popup.locator('#paper-height').press('Tab');
+        }
+        for(const orientation of ['0','90']){
+            await popup.locator('#rotation').selectOption(orientation);
+            await assertSafe();
+            await setXY(popup,90,60);
+            await assertSafe({visible:true});await assertXY(popup,90,60);
+        }
+    }
+    // Long sender text may leave less room; image remains bounded or is
+    // explicitly omitted. Hiding sender brings it back to the safe origin.
+    await popup.locator('#paper').selectOption('C6');
+    await popup.locator('#sender-input').fill(Array(6).fill('Example '.repeat(8)).join('\n'));
+    await assertSafe();
+    await popup.locator('#show-sender').uncheck();
+    await setXY(popup,10,10);
+    await img.waitFor({state:'hidden'});
+    assert.match(await popup.locator('#status').textContent(),/Local image cannot fit safely/);
+    await popup.evaluate(()=>{window.printCalls=0;window.confirmed='';window.print=()=>window.printCalls++;window.confirm=text=>{window.confirmed=text;return false;};});
+    await popup.locator('#print').click();
+    assert.match(await popup.evaluate(()=>window.confirmed),/Local image cannot fit safely/);
+    assert.equal(await popup.evaluate(()=>window.printCalls),0);
+    await popup.locator('#paper').selectOption('A4');
+    await popup.locator('#rotation').selectOption('0');
+    await setXY(popup,90,100);
+    await assertSafe({visible:true});
+    await popup.locator('#delivery-template').selectOption('ring-bell');
+    await popup.locator('#handling-template').selectOption('care');
+    for(const [id,text] of [['delivery','Please ring the bell'],['handling','HANDLE WITH CARE']]){
+        const icon=popup.locator('#'+id+'-icon'),label=popup.locator('#'+id+'-text');
+        assert.equal(await icon.isVisible(),true);assert.equal(await label.textContent(),text);
+        const geometry=await icon.evaluate(svg=>{
+            const b=svg.getBBox(),r=svg.getBoundingClientRect(),text=svg.nextElementSibling.getBoundingClientRect();
+            return {x:b.x,y:b.y,right:b.x+b.width,bottom:b.y+b.height,iconRight:r.right,textLeft:text.left};
+        });
+        assert.ok(geometry.x>=0&&geometry.y>=0&&geometry.right<=32&&geometry.bottom<=32&&geometry.iconRight<geometry.textLeft);
+    }
+    assert.notEqual(await popup.locator('#delivery-icon path').first().getAttribute('d'),await popup.locator('#handling-icon path').first().getAttribute('d'));
+    await assertSafe({visible:true});
+    await popup.emulateMedia({media:'print'});
+    await assertSafe({visible:true});
+    assert.equal(await popup.locator('#delivery-icon').isVisible(),true);
+    assert.equal(await popup.locator('#handling-icon').isVisible(),true);
+    assert.equal(await popup.locator('#aviation-declaration').isVisible(),true);
+    const pdf=await popup.pdf({preferCSSPageSize:true,printBackground:true});
+    assert.equal(pdf.subarray(0,4).toString(),'%PDF');assert.ok(pdf.length>1000);
+    await popup.emulateMedia({media:'screen'});
+    await popup.locator('#delivery-icon').click({button:'right'});
+    assert.equal(await popup.locator('#delivery-note').boundingBox(),null);
+    assert.equal(await popup.locator('#handling-icon').isVisible(),true);
+    await img.click({button:'right'});
+    assert.equal(await img.getAttribute('src'),null);
+    assert.equal(await popup.locator('#show-aviation').isChecked(),true);
+    await assertXY(popup,90,100);
+    const cached=JSON.stringify(await page.evaluate(key=>window.__gmCache[key],CACHE_KEY));
+    assert.doesNotMatch(cached,/synthetic-wide|blob:|ring-bell|HANDLE WITH CARE/);
+    assert.deepEqual(unexpected,[]);
+});
+
 test('blocked popup reports failure without making any preview Blob URL', async t => {
     const { page } = await fixture(t);
     await page.evaluate(() => {

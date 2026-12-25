@@ -35,3 +35,6 @@ The current candidate is an experimental source preview; it is not a stable rele
 - [ ] Tag and publish a stable release with a verified install link after these checks.
 
 Use fabricated fixtures and never submit real buyer data to the issue tracker.
+
+- [ ] Verify the sender-area local image remains inside safe bounds or is explicitly omitted with a warning; both orientations and narrow/custom envelopes, long sender, aviation declaration, replacement/removal and PDF.
+- [ ] Verify optional delivery/handling vector pictograms are distinct, printable, non-official and collapse with the entire row.
