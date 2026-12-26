@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         eBay Web Assistant
 // @namespace    urn:ebay-web-assistant:lawrenceoz
-// @version      1.4.0-rc.11
+// @version      1.4.0-rc.12
 // @description  Local shipping-address print previews for eBay Australia.
 // @author       LawrenceOZ
 // @license      GPL-3.0-only
@@ -187,27 +187,94 @@
     const PREVIEW_CSS = `* { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; padding: 0; font-family: Arial, sans-serif; }
-body { background: #ddd; color: #111; }
-.toolbar { position: sticky; top: 0; z-index: 5; background: #fff; box-shadow: 0 1px 4px #777; padding: 10px 12px; max-height: 50vh; overflow: auto; }
-.toolbar h1 { font-size: 17px; margin: 0 0 8px; }
-.controls { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); }
-.control-group { min-width: 0; margin: 0; padding: 7px 9px 9px; border: 1px solid #ccc; border-radius: 6px; }
-.control-group legend { font-weight: bold; font-size: 13px; padding: 0 5px; }
-.group-items { display: flex; gap: 7px 10px; flex-wrap: wrap; align-items: end; }
-.check { display: inline-flex; gap: 4px; align-items: center; font-size: 13px; min-height: 28px; }
-.check input { margin: 0; }
-.action-primary { background: #1758a8; color: white; border: 1px solid #1758a8; border-radius: 4px; padding: 5px 18px; }
-.control { display: flex; flex-direction: column; gap: 3px; font-size: 12px; min-width: 0; max-width: 100%; }
-.control select, .control input, .control button, .control textarea, .action { font: 14px Arial, sans-serif; min-height: 30px; }
-#sender-input { width: min(100%, 300px); resize: vertical; }
-.sender-control { width: 100%; }
-.control select { min-width: 0; max-width: 100%; }
-#sender-cache-status { font-size: 12px; color: #444; margin: 5px 0 0; }
-input[type=number] { width: 80px; }
-input[type=file] { max-width: 250px; }
-.help { font-size: 12px; margin: 8px 0 0; color: #444; }
-#status { min-height: 1.2em; font-size: 13px; margin: 4px 0; }
-#status[data-warning="true"] { color: #a12816; font-weight: bold; }
+body { background: #e8edf1; color: #111; }
+.toolbar {
+    position: sticky; top: 0; z-index: 5; background: #fff; color: #172731;
+    border-bottom: 1px solid #b9c6ce; box-shadow: 0 3px 14px #162f4020;
+    font: 13px/1.4 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+}
+.toolbar-header { position: relative; z-index: 2; display: flex; justify-content: space-between; align-items: center;
+    gap: 9px; padding: 9px 15px; border-bottom: 1px solid #e0e7eb; background: #fff; }
+.toolbar-heading { min-width: 0; }
+.brand { margin: 0 0 1px; color: #536b78; font-size: 10px; font-weight: 600; letter-spacing: .035em; }
+.toolbar h1 { font-size: 18px; line-height: 1.24; letter-spacing: -.025em; margin: 0; font-weight: 700; }
+.header-actions, .inline-actions { display: flex; gap: 7px; align-items: center; flex: none; }
+.toolbar button, .toolbar select, .toolbar input, .toolbar textarea { font: inherit; color: inherit; }
+.toolbar button, .toolbar select, .toolbar input[type=number], .toolbar textarea {
+    min-height: 34px; background: #fff; border: 1px solid #aebdc6; border-radius: 6px;
+}
+.toolbar button { cursor: pointer; font-weight: 600; padding: 5px 10px; }
+.toolbar button:enabled:hover { background: #edf4f5; border-color: #59828b; }
+.toolbar button:disabled, .toolbar input:disabled { cursor: not-allowed; opacity: .55; }
+.toolbar :is(button, input, select, textarea, summary):focus-visible { outline: 2px solid #0b6978; outline-offset: 2px; }
+.toolbar .action-primary { display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    min-height: 36px; padding: 6px 14px; color: white; background: #156071; border-color: #156071; }
+.toolbar .action-primary:enabled:hover { color: white; background: #104e5c; border-color: #104e5c; }
+.toolbar-icon { width: 18px; height: 18px; flex: none; }
+.tool-with-tip { position: relative; user-select: none; display: inline-flex; flex: none; }
+.toolbar .icon-action { min-width: 36px; min-height: 36px; padding: 7px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+.tool-tip { position: absolute; right: 0; top: 100%; width: max-content; max-width: min(185px, 70vw);
+    border-radius: 5px; background: #253943; color: white; font-size: 12px; font-weight: 500;
+    line-height: 1.35; white-space: normal; padding: 6px 8px; z-index: 4;
+    opacity: 0; visibility: hidden; pointer-events: none; text-align: left; }
+.tool-with-tip[data-tip-active="true"] > .tool-tip { opacity: 1; visibility: visible; pointer-events: auto; }
+.image-row .tool-tip { top: auto; bottom: 100%; }
+.image-row .tool-with-tip[data-tip-direction="below"] .tool-tip { top: 100%; bottom: auto; }
+.touch-label { display: none; }
+.controls-pane { overflow: auto; max-height: min(42vh, 380px); padding: 9px 14px 10px;
+    overscroll-behavior: contain; scrollbar-gutter: stable; }
+.controls { display: grid; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.control-group { min-width: 0; margin: 0; padding: 7px 10px 10px; border: 1px solid #d4e0e5;
+    border-radius: 8px; background: #f9fbfc; }
+.control-group legend { font-weight: 700; font-size: 13px; line-height: 1.1; padding: 0 4px; color: #274451; }
+.field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-items: end; }
+.control { display: flex; flex-direction: column; gap: 3px; font-size: 12px; font-weight: 600; min-width: 0; max-width: 100%; }
+.control select, .control input[type=number], .control textarea { width: 100%; min-width: 0; max-width: 100%; padding: 5px 7px; }
+.control select { text-overflow: ellipsis; }
+.control select[title] { cursor: pointer; }
+#sender-input { min-height: 56px; resize: vertical; }
+.checks { display: flex; gap: 2px 14px; flex-wrap: wrap; align-items: center; }
+.check { display: inline-flex; gap: 6px; align-items: center; min-height: 29px; font-size: 13px; cursor: pointer; }
+.check input { margin: 0; width: 16px; height: 16px; accent-color: #156071; flex: none; }
+.sender-control { margin-top: 4px; }
+.caption { font-size: 11px; color: #52646f; margin: 4px 0 0; line-height: 1.4; }
+.disclosure { border-top: 1px solid #dae3e8; margin-top: 7px; padding-top: 6px; }
+.disclosure summary { font-weight: 600; color: #235767; font-size: 12px; cursor: pointer; min-height: 28px;
+    padding: 4px 3px; border-radius: 3px; }
+.disclosure summary:hover { background: #edf4f5; }
+.disclosure[open] summary { margin-bottom: 5px; }
+.image-row { display: flex; gap: 7px; align-items: end; margin-top: 8px; }
+.image-row .control { flex: 1; }
+#local-file { font-size: 11px; min-width: 0; max-width: 100%; width: 100%; min-height: 34px; }
+#local-file::file-selector-button { font: inherit; color: #234b57; font-weight: 600; background: #fff;
+    min-height: 32px; border: 1px solid #aebdc6; border-radius: 6px; padding: 4px 7px; margin-right: 5px; cursor: pointer; }
+.preferences { padding: 6px 0 0; margin-top: 7px; border-top: 1px solid #d4e0e5; }
+.preferences-row { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 14px; }
+.preferences-row .action { min-height: 32px; font-size: 12px; }
+#sender-cache-status { font-size: 12px; color: #465d67; margin: 3px 0 0; }
+.help { color: #465d67; font-size: 12px; }
+.help p { margin: 5px 0; max-width: 88ch; }
+#status { font-size: 13px; margin: 0; line-height: 1.35; overflow-wrap: anywhere; }
+#status:not(:empty) { padding: 6px 15px; border-top: 1px solid #dbe4e9; max-height: 18vh; overflow: auto; }
+#status[data-warning="true"]:not(:empty) { color: #8b3313; background: #fff7eb; border-top-color: #d5a775; font-weight: 600; }
+@media (max-width: 640px) {
+    .controls { grid-template-columns: minmax(0, 1fr); }
+    .toolbar-header { padding: 8px 10px; }
+    .controls-pane { padding: 8px 9px; }
+}
+@media (max-width: 350px) {
+    .toolbar h1 { font-size: 15px; }
+    .toolbar .action-primary { padding: 5px 9px; }
+    .field-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (pointer: coarse) {
+    .touch-label { display: inline; font-size: 12px; }
+    .toolbar .icon-action, .toolbar .action-primary { min-height: 44px; }
+    .toolbar .check { min-height: 36px; }
+    .image-row { flex-wrap: wrap; }
+    .toolbar-header { flex-wrap: wrap; }
+}
 #preview { padding: 15px; overflow: auto; }
 #page { position: relative; margin: 0 auto; width: 210mm; height: 297mm; background: white; box-shadow: 0 2px 12px #999; overflow: hidden; }
 #sender-address { position: absolute; top: 10mm; left: 10mm; max-width: min(80mm, 45%); font: 10pt/1.35 Arial, Helvetica, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -233,133 +300,177 @@ input[type=file] { max-width: 250px; }
     #page { margin: 0; box-shadow: none; }
     .toolbar, #dragHandle { display: none !important; }
 }`;
+    // Original, static SVG line icons. Tooltips are visible on pointer hover
+    // and keyboard focus; coarse-pointer controls also show a short label.
+    const toolbarIcon = path => ["svg", {"class": "toolbar-icon", "viewBox": "0 0 24 24",
+        "aria-hidden": "true", "focusable": "false", "fill": "none", "stroke": "currentColor",
+        "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round"},
+        [["path", {"d": path}, []]]];
+    const iconAction = (id, label, touchLabel, path, hidden = false) => [
+        "span", {"class": "tool-with-tip", "id": id + "-wrap", ...(hidden ? {"hidden": ""} : {})}, [
+            ["button", {"id": id, "class": "action icon-action", "type": "button",
+                "aria-label": label, ...(hidden ? {"hidden": ""} : {})},
+                [toolbarIcon(path), ["span", {"class": "touch-label", "aria-hidden": "true"}, [touchLabel]]]],
+            ["span", {"class": "tool-tip", "aria-hidden": "true"}, [label]]
+        ]
+    ];
     const PREVIEW_TREE = [
-        ["section", {"class": "toolbar"}, [
-            ["h1", {}, ["eBay Web Assistant · Print preview"]],
-            ["div", {"class": "controls"}, [
-                ["fieldset", {"class": "control-group"}, [
-                    ["legend", {}, ["Paper and layout"]],
-                    ["div", {"class": "group-items"}, [
-                        ["label", {"class": "control", "for": "paper"}, [
-                            "Paper",
-                            ["select", {"id": "paper"}, [
-                                ["option", {"value": "A4"}, ["A4 · 210 × 297 mm"]],
-                                ["option", {"value": "DL"}, ["DL · 220 × 110 mm"]],
-                                ["option", {"value": "C6"}, ["C6 · 162 × 114 mm"]],
-                                ["option", {"value": "C5"}, ["C5 · 229 × 162 mm"]],
-                                ["option", {"value": "US10"}, ["US #10 · 241.3 × 104.8 mm"]],
-                                ["option", {"value": "custom"}, ["Custom"]]
-                            ]]
-                        ]],
-                        ["label", {"class": "control", "for": "paper-width", "id": "width-control", "hidden": ""}, [
-                            "Width (mm)",
-                            ["input", {"id": "paper-width", "type": "number", "min": "75", "max": "420", "step": "0.1", "value": "210"}, []]
-                        ]],
-                        ["label", {"class": "control", "for": "paper-height", "id": "height-control", "hidden": ""}, [
-                            "Height (mm)",
-                            ["input", {"id": "paper-height", "type": "number", "min": "75", "max": "420", "step": "0.1", "value": "297"}, []]
-                        ]],
-                        ["label", {"class": "control", "for": "font-size"}, [
-                            "Font (pt)",
-                            ["input", {"id": "font-size", "type": "number", "min": "8", "max": "30", "step": "1", "value": "16"}, []]
-                        ]],
-                        ["label", {"class": "control", "for": "layout"}, [
-                            "Starting layout",
-                            ["select", {"id": "layout"}, [
-                                ["option", {"value": "original", "selected": ""}, ["Original · original offsets"]],
-                                ["option", {"value": "general"}, ["Centered · alternative"]]
-                            ]]
-                        ]],
-                        ["label", {"class": "control", "for": "rotation"}, [
-                            "Orientation",
-                            ["select", {"id": "rotation"}, [
-                                ["option", {"value": "0"}, ["Normal"]],
-                                ["option", {"value": "90"}, ["Rotated 90°"]]
-                            ]]
-                        ]],
-                        ["label", {"class": "control", "for": "position-x"}, [
-                            "X · from left (mm)",
-                            ["input", {"id": "position-x", "type": "number", "min": "-420", "max": "420", "step": "0.1", "value": "0"}, []]
-                        ]],
-                        ["label", {"class": "control", "for": "position-y"}, [
-                            "Y · from top (mm)",
-                            ["input", {"id": "position-y", "type": "number", "min": "-420", "max": "420", "step": "0.1", "value": "0"}, []]
-                        ]]
-                    ]]
+        ["section", {"class": "toolbar", "aria-label": "Envelope print controls"}, [
+            ["header", {"class": "toolbar-header"}, [
+                ["div", {"class": "toolbar-heading"}, [
+                    ["p", {"class": "brand"}, ["eBay Web Assistant"]],
+                    ["h1", {}, ["Envelope preview"]]
                 ]],
-                ["fieldset", {"class": "control-group"}, [
-                    ["legend", {}, ["Printed address details"]],
-                    ["div", {"class": "group-items"}, [
-                        ["label", {"class": "check", "for": "show-id"}, [
-                            ["input", {"id": "show-id", "type": "checkbox", "checked": "", "disabled": ""}, []],
-                            "eBay ID"
+                ["div", {"class": "header-actions"}, [
+                    iconAction("reset-position", "Reset position", "Reset", "M4 11a8 8 0 1 1 2 6 M4 5v6h6"),
+                    ["button", {"id": "print", "class": "action action-primary", "type": "button"}, [
+                        toolbarIcon("M7 8V3h10v5 M6 16H4V9h16v7h-2 M7 14h10v7H7z M17 11h1"), "Print"
+                    ]]
+                ]]
+            ]],
+            ["div", {"class": "controls-pane", "id": "controls-pane"}, [
+                ["div", {"class": "controls"}, [
+                    ["fieldset", {"class": "control-group"}, [
+                        ["legend", {}, ["Paper"]],
+                        ["div", {"class": "field-grid"}, [
+                            ["label", {"class": "control", "for": "paper"}, [
+                                "Size",
+                                ["select", {"id": "paper"}, [
+                                    ["option", {"value": "A4"}, ["A4 · 210 × 297 mm"]],
+                                    ["option", {"value": "DL"}, ["DL · 220 × 110 mm"]],
+                                    ["option", {"value": "C6"}, ["C6 · 162 × 114 mm"]],
+                                    ["option", {"value": "C5"}, ["C5 · 229 × 162 mm"]],
+                                    ["option", {"value": "US10"}, ["US #10 · 241.3 × 104.8 mm"]],
+                                    ["option", {"value": "custom"}, ["Custom"]]
+                                ]]
+                            ]],
+                            ["label", {"class": "control", "for": "rotation"}, [
+                                "Address angle",
+                                ["select", {"id": "rotation"}, [
+                                    ["option", {"value": "0"}, ["Normal"]],
+                                    ["option", {"value": "90"}, ["Rotated 90°"]]
+                                ]]
+                            ]],
+                            ["label", {"class": "control", "for": "paper-width", "id": "width-control", "hidden": ""}, [
+                                "Width (mm)",
+                                ["input", {"id": "paper-width", "type": "number", "min": "75", "max": "420", "step": "0.1", "value": "210"}, []]
+                            ]],
+                            ["label", {"class": "control", "for": "paper-height", "id": "height-control", "hidden": ""}, [
+                                "Height (mm)",
+                                ["input", {"id": "paper-height", "type": "number", "min": "75", "max": "420", "step": "0.1", "value": "297"}, []]
+                            ]]
                         ]],
-                        ["label", {"class": "check", "for": "show-country"}, [
-                            ["input", {"id": "show-country", "type": "checkbox"}, []],
-                            "Country"
-                        ]],
-                        ["label", {"class": "check", "for": "show-phone"}, [
-                            ["input", {"id": "show-phone", "type": "checkbox", "disabled": ""}, []],
-                            "Phone"
+                        ["details", {"class": "disclosure", "id": "layout-options"}, [
+                            ["summary", {}, ["Fine-tune layout"]],
+                            ["div", {"class": "field-grid"}, [
+                                ["label", {"class": "control", "for": "font-size"}, [
+                                    "Text size (pt)",
+                                    ["input", {"id": "font-size", "type": "number", "min": "8", "max": "30", "step": "1", "value": "16"}, []]
+                                ]],
+                                ["label", {"class": "control", "for": "layout"}, [
+                                    "Start position",
+                                    ["select", {"id": "layout"}, [
+                                        ["option", {"value": "original", "selected": ""}, ["Original"]],
+                                        ["option", {"value": "general"}, ["Centered"]]
+                                    ]]
+                                ]],
+                                ["label", {"class": "control", "for": "position-x"}, [
+                                    "X · left (mm)",
+                                    ["input", {"id": "position-x", "type": "number", "min": "-420", "max": "420", "step": "0.1", "value": "0"}, []]
+                                ]],
+                                ["label", {"class": "control", "for": "position-y"}, [
+                                    "Y · top (mm)",
+                                    ["input", {"id": "position-y", "type": "number", "min": "-420", "max": "420", "step": "0.1", "value": "0"}, []]
+                                ]]
+                            ]]
+                        ]]
+                    ]],
+                    ["fieldset", {"class": "control-group"}, [
+                        ["legend", {}, ["Address details"]],
+                        ["div", {"class": "checks"}, [
+                            ["label", {"class": "check", "for": "show-id"}, [
+                                ["input", {"id": "show-id", "type": "checkbox", "checked": "", "disabled": ""}, []], "eBay ID"
+                            ]],
+                            ["label", {"class": "check", "for": "show-phone"}, [
+                                ["input", {"id": "show-phone", "type": "checkbox", "disabled": ""}, []], "Phone"
+                            ]],
+                            ["label", {"class": "check", "for": "show-country"}, [
+                                ["input", {"id": "show-country", "type": "checkbox"}, []], "Country"
+                            ]]
                         ]],
                         ["label", {"class": "check", "for": "show-aviation"}, [
-                            ["input", {"id": "show-aviation", "type": "checkbox"}, []],
-                            "Aviation declaration (unsigned)"
+                            ["input", {"id": "show-aviation", "type": "checkbox", "aria-describedby": "declaration-caption"}, []],
+                            "Unsigned aviation declaration"
                         ]],
-                        ["label", {"class": "control", "for": "delivery-template"}, [
-                            "Delivery note (optional)",
-                            ["select", {"id": "delivery-template"}, [
-                                ["option", {"value": "none"}, ["None"]],
-                                ["option", {"value": "safe-place"}, ["Leave in mailbox or safe place if unattended"]],
-                                ["option", {"value": "ring-bell"}, ["Please ring the bell"]],
-                                ["option", {"value": "do-not-leave"}, ["Please do not leave unattended"]]
-                            ]]
-                        ]],
-                        ["label", {"class": "control", "for": "handling-template"}, [
-                            "Handling label (optional)",
-                            ["select", {"id": "handling-template"}, [
-                                ["option", {"value": "none"}, ["None"]],
-                                ["option", {"value": "no-bend"}, ["Please do not bend"]],
-                                ["option", {"value": "care"}, ["Handle with care"]],
-                                ["option", {"value": "fragile"}, ["Fragile"]]
-                            ]]
-                        ]],
-                        ["label", {"class": "control", "for": "local-file"}, [
-                            "Optional local image (near sender)",
-                            ["input", {"id": "local-file", "type": "file", "accept": "image/png,image/jpeg,image/webp"}, []]
-                        ]],
-                        ["button", {"id": "remove-image", "class": "action", "type": "button", "hidden": ""}, ["Remove image"]]
-                    ]]
-                ]],
-                ["fieldset", {"class": "control-group"}, [
-                    ["legend", {}, ["Sender / return address"]],
-                    ["div", {"class": "group-items"}, [
+                        ["p", {"class": "caption", "id": "declaration-caption"}, [
+                            "Check carrier requirements. Sign by hand only when truthful."
+                        ]]
+                    ]],
+                    ["fieldset", {"class": "control-group"}, [
+                        ["legend", {}, ["From"]],
                         ["label", {"class": "check", "for": "show-sender"}, [
-                            ["input", {"id": "show-sender", "type": "checkbox", "checked": ""}, []],
-                            "Show sender"
+                            ["input", {"id": "show-sender", "type": "checkbox", "checked": ""}, []], "Show sender"
                         ]],
                         ["label", {"class": "control sender-control", "for": "sender-input"}, [
-                            "Your own sender address (not the recipient)",
-                            ["textarea", {"id": "sender-input", "rows": "3", "autocomplete": "off", "spellcheck": "false", "placeholder": "Enter your sender address"}, []]
+                            "Your own return address",
+                            ["textarea", {"id": "sender-input", "rows": "2", "autocomplete": "off", "spellcheck": "false",
+                                "placeholder": "Enter your return address", "aria-describedby": "sender-caption"}, []]
+                        ]],
+                        ["p", {"class": "caption", "id": "sender-caption"}, ["Your manager remembers this when enabled."]]
+                    ]],
+                    ["fieldset", {"class": "control-group"}, [
+                        ["legend", {}, ["Extras"]],
+                        ["div", {"class": "field-grid"}, [
+                            ["label", {"class": "control", "for": "delivery-template"}, [
+                                "Delivery note",
+                                ["select", {"id": "delivery-template", "title": "Full wording appears on the envelope"}, [
+                                    ["option", {"value": "none"}, ["None"]],
+                                    ["option", {"value": "safe-place"}, ["Leave in safe place"]],
+                                    ["option", {"value": "ring-bell"}, ["Ring the bell"]],
+                                    ["option", {"value": "do-not-leave"}, ["Do not leave unattended"]]
+                                ]]
+                            ]],
+                            ["label", {"class": "control", "for": "handling-template"}, [
+                                "Handling",
+                                ["select", {"id": "handling-template"}, [
+                                    ["option", {"value": "none"}, ["None"]],
+                                    ["option", {"value": "no-bend"}, ["Do not bend"]],
+                                    ["option", {"value": "care"}, ["Handle with care"]],
+                                    ["option", {"value": "fragile"}, ["Fragile"]]
+                                ]]
+                            ]]
+                        ]],
+                        ["div", {"class": "image-row"}, [
+                            ["label", {"class": "control", "for": "local-file"}, [
+                                "Image (near sender)",
+                                ["input", {"id": "local-file", "type": "file", "accept": "image/png,image/jpeg,image/webp"}, []]
+                            ]],
+                            iconAction("remove-image", "Remove image", "Remove", "M6 6l12 12M18 6L6 18", true)
                         ]]
                     ]]
                 ]],
-                ["fieldset", {"class": "control-group"}, [
-                    ["legend", {}, ["Settings and print"]],
-                    ["div", {"class": "group-items"}, [
+                ["div", {"class": "preferences"}, [
+                    ["div", {"class": "preferences-row"}, [
                         ["label", {"class": "check", "for": "remember-settings"}, [
                             ["input", {"id": "remember-settings", "type": "checkbox", "checked": "", "disabled": ""}, []],
                             "Remember settings"
                         ]],
-                        ["button", {"id": "clear-settings", "class": "action", "type": "button", "disabled": ""}, ["Clear saved settings"]],
-                        ["button", {"id": "reset-position", "class": "action", "type": "button"}, ["Reset position"]],
-                        ["button", {"id": "print", "class": "action action-primary", "type": "button"}, ["Print"]],
-                        ["input", {"id": "calibration-state", "type": "hidden", "value": "[]"}, []]
+                        ["button", {"id": "clear-settings", "class": "action", "type": "button", "disabled": "",
+                            "aria-label": "Clear saved settings", "title": "Clear saved settings and turn remembering off"}, ["Clear saved"]]
+                    ]],
+                    ["p", {"id": "sender-cache-status", "role": "status", "aria-live": "polite"}, [
+                        "Manager storage unavailable. Printing still works."
+                    ]],
+                    ["details", {"class": "disclosure help", "id": "preview-help"}, [
+                        ["summary", {}, ["Help & privacy"]],
+                        ["p", {}, ["Drag the address to move it. Double-click to center or restore; Esc resets. Right-click an optional printed item to hide it."]],
+                        ["p", {}, ["Remember settings saves paper, text size, layout, deliberate X/Y adjustments, address display preferences and your own sender address in your userscript manager. It never saves buyer details, individual hidden ID rows, delivery/handling choices or local images."]],
+                        ["p", {}, ["Verify recalled settings and sender before printing; review your manager’s sync settings. Turn Remember off or clear saved settings to erase the cache. Re-enabling saves the sender text currently shown."]],
+                        ["p", {}, ["Local images stay near the sender, separate from the recipient. An image that cannot fit safely is omitted with a warning. Verify carrier requirements before using the unsigned declaration and sign it yourself only when truthful."]]
                     ]]
-                ]]
+                ]],
+                ["input", {"id": "calibration-state", "type": "hidden", "value": "[]"}, []]
             ]],
-            ["p", {"class": "help"}, ["Remember settings saves paper, font, layout, deliberate X/Y adjustments, address display preferences and your own sender address in your userscript manager. It never saves buyer details, individual hidden ID rows, delivery/handling choices or local images. Verify recalled settings and sender before printing; check your manager's sync settings. Turn Remember off or clear saved settings to erase the cache. Re-enabling saves the sender text currently shown in the input. Double-click to center, then again to restore; Esc resets. Right-click an optional printed item to hide it. Local images stay near the sender, separate from the recipient; an image that cannot fit safely is omitted with a warning. Verify carrier requirements before using the unsigned declaration and sign it yourself only when truthful."]],
-            ["p", {"id": "sender-cache-status", "role": "status", "aria-live": "polite"}, ["Remember settings needs userscript-manager storage; printing works without it."]],
             ["p", {"id": "status", "role": "status", "aria-live": "polite"}, []]
         ]],
         ["main", {"id": "preview"}, [
@@ -556,6 +667,7 @@ input[type=file] { max-width: 250px; }
             const xText = String($('position-x').value).trim(), yText = String($('position-y').value).trim();
             const x = Number(xText), y = Number(yText);
             if (!xText || !yText || !validCoordinate(x) || !validCoordinate(y)) {
+                $('layout-options').open = true;
                 message('Enter X and Y between -420 and 420 mm.', true);
                 return null;
             }
@@ -683,6 +795,7 @@ input[type=file] { max-width: 250px; }
             let dims = custom ? [Number($('paper-width').value), Number($('paper-height').value)] : sizes[paper];
             const font = Number($('font-size').value);
             if (!validPaper(paper) || !dims || !dims.every(n => valid(n, 75, 420)) || !valid(font, 8, 30)) {
+                if (!valid(font, 8, 30)) $('layout-options').open = true;
                 message('Enter a paper width/height of 75–420 mm and a font size of 8–30 pt.', true);
                 return false;
             }
@@ -777,6 +890,42 @@ input[type=file] { max-width: 250px; }
         $('show-country').addEventListener('change', applyCountry);
         $('show-phone').addEventListener('change', applyPhone);
 
+        // Hover/focus hints are independent of print and storage state. A
+        // visible hint consumes the first Escape; otherwise Escape restores
+        // address position as before. Hoverable hints stay open while reached.
+        const tips = new Map();
+        for (const id of ['reset-position', 'remove-image']) {
+            const button = $(id), wrap = $(id + '-wrap');
+            let hovered = false, focused = false, dismissed = false;
+            const showing = () => !button.hidden && !wrap.hidden && !dismissed && (hovered || focused);
+            const render = () => {
+                wrap.dataset.tipActive = String(showing());
+                if (id !== 'remove-image' || !showing()) return;
+                // The image control lives inside the independently scrolling
+                // pane. Place its hint on the side with enough visible room.
+                const pane = $('controls-pane').getBoundingClientRect();
+                const anchor = wrap.getBoundingClientRect();
+                const height = wrap.querySelector('.tool-tip').getBoundingClientRect().height;
+                const above = anchor.top - pane.top, below = pane.bottom - anchor.bottom;
+                wrap.dataset.tipDirection = above < height + 3 && below > above ? 'below' : 'above';
+            };
+            wrap.addEventListener('pointerenter', event => {
+                if (event.pointerType === 'touch') return;
+                hovered = true; dismissed = false; render();
+            });
+            wrap.addEventListener('pointerleave', () => { hovered = false; render(); });
+            button.addEventListener('focus', () => { focused = true; dismissed = false; render(); });
+            button.addEventListener('blur', () => { focused = false; render(); });
+            if (id === 'remove-image') $('controls-pane').addEventListener('scroll', render);
+            tips.set(id, {
+                dismiss() { if (!showing()) return false; dismissed = true; render(); return true; },
+                reset() { hovered = focused = dismissed = false; render(); }
+            });
+        }
+        function showImageRemove(show) {
+            $('remove-image').hidden = $('remove-image-wrap').hidden = !show;
+            if (!show) tips.get('remove-image').reset();
+        }
         function removeImage() {
             const img = $('local-image');
             imageReady = false;
@@ -785,7 +934,7 @@ input[type=file] { max-width: 250px; }
             if (imageUrl) URL.revokeObjectURL(imageUrl);
             imageUrl = null;
             $('local-file').value = '';
-            $('remove-image').hidden = true;
+            showImageRemove(false);
             checkBounds();
         }
         $('local-file').addEventListener('change', () => {
@@ -807,7 +956,7 @@ input[type=file] { max-width: 250px; }
             if (previous) URL.revokeObjectURL(previous);
             const chosen = URL.createObjectURL(file);
             imageUrl = chosen;
-            $('remove-image').hidden = false;
+            showImageRemove(true);
             checkBounds();
             img.onload = () => {
                 if (imageUrl !== chosen) return;
@@ -815,7 +964,7 @@ input[type=file] { max-width: 250px; }
                     removeImage(); message('Image dimensions must be at most 4096 × 4096 pixels.', true); return;
                 }
                 imageReady = true;
-                $('remove-image').hidden = false;
+                showImageRemove(true);
                 checkBounds();
             };
             img.onerror = () => { if (imageUrl === chosen) { removeImage(); message('The selected image could not be opened.', true); } };
@@ -881,7 +1030,13 @@ input[type=file] { max-width: 250px; }
             } else preservePlacement(() => { optional.hidden = true; });
             checkBounds();
         });
-        document.addEventListener('keydown', event => { if (event.key === 'Escape') restore(); });
+        document.addEventListener('keydown', event => {
+            if (event.key !== 'Escape') return;
+            let dismissed = false;
+            for (const tip of tips.values()) dismissed = tip.dismiss() || dismissed;
+            if (dismissed) { event.preventDefault(); return; }
+            restore();
+        });
         ['paper', 'paper-width', 'paper-height', 'rotation', 'layout'].forEach(id => $(id).addEventListener('change', () => applyPaper()));
         ['position-x', 'position-y'].forEach(id => $(id).addEventListener('change', applyTypedPosition));
         $('font-size').addEventListener('change', () => applyPaper({ reset: false }));
@@ -1054,7 +1209,7 @@ input[type=file] { max-width: 250px; }
                 GM_setValue(SETTINGS_CACHE_KEY, sanitized);
                 lastSeen = stamp(sanitized);
                 retireLegacy();
-                status.textContent = 'Settings remembered in your userscript manager.';
+                status.textContent = 'Saved in your userscript manager.';
                 return true;
             } catch (_) {
                 status.textContent = 'Could not remember settings. Printing still works; check the manager storage.';
@@ -1077,8 +1232,8 @@ input[type=file] { max-width: 250px; }
         }
         remember.disabled = clear.disabled = false;
         status.textContent = cacheReadable ? (config.remember ?
-            'Remember settings is on. Changes save automatically; verify your own sender and display choices.' :
-            'Remember settings is off. Changes are not saved.') :
+            'Changes save automatically. Check your sender and display choices.' :
+            'Remembering is off. Changes are not saved.') :
             'Saved settings could not be read. Printing still works.';
         domAdd.call(remember, 'change', event => {
             if (!trustedCurrent(event)) return;

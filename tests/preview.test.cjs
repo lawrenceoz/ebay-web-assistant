@@ -69,7 +69,7 @@ async function fixture(t, { fields = defaultFields, second = null, phone = '0000
     else await page.addScriptTag({ path: script });
     return { context, page, unexpected };
 }
-async function openPopup(page, trigger = '#copy span') {
+async function openPopup(page, trigger = '#copy span', expandLayout = true) {
     const [popup] = await Promise.all([page.waitForEvent('popup'), page.locator(trigger).dblclick()]);
     await popup.waitForLoadState('domcontentloaded');
     await popup.locator('#page').waitFor();
@@ -79,6 +79,10 @@ async function openPopup(page, trigger = '#copy span') {
     if (await page.evaluate(() => typeof window.GM_getValue === 'function')) {
         await popup.waitForFunction(() => !document.getElementById('remember-settings').disabled);
     }
+    // Existing layout regression cases exercise the same inputs as before.
+    // RC12 starts with advanced controls collapsed; open the native summary
+    // before interacting. New toolbar cases explicitly keep it collapsed.
+    if (expandLayout) await popup.locator('#layout-options > summary').click();
     return popup;
 }
 async function readInline(popup, field) {
@@ -740,7 +744,10 @@ test('fixed templates reject hostile values; only phone visibility preference is
         assert.equal(await popup.locator('#handling-label').textContent(), '');
     }
     await popup.locator('#delivery-template').selectOption('safe-place');
-    assert.equal(await popup.locator('#delivery-note').textContent(), await popup.locator('#delivery-template option:checked').textContent());
+    // RC12 shortens the menu label only; the actual printed instruction
+    // must stay identical to the original fixed template.
+    assert.equal(await popup.locator('#delivery-template option:checked').textContent(), 'Leave in safe place');
+    assert.equal(await popup.locator('#delivery-note').textContent(), 'Leave in mailbox or safe place if unattended');
     await popup.locator('#handling-template').selectOption('care');
     // Trusted control changes save automatically.
     const stored = await page.evaluate(key => window.__gmCache[key], CACHE_KEY);
@@ -1144,5 +1151,117 @@ test('optional code-only unsigned aviation SVG prints with signature line, no re
     assert.equal(await popup.locator('#show-aviation').isChecked(), false);
     assert.equal(await popup.locator('#aviation-declaration').boundingBox(), null);
     await assertXY(popup, 30, 35);
+    assert.deepEqual(unexpected, []);
+});
+
+
+test('RC12 compact controls, pinned Print, native disclosures and full safe text across narrow and large viewports', async t => {
+    const { page, unexpected } = await fixture(t, { gmCache: {} });
+    const popup = await openPopup(page, '#copy span', false);
+    const print = popup.getByRole('button', { name: 'Print', exact: true });
+    const reset = popup.getByRole('button', { name: 'Reset position', exact: true });
+    const fineTune = popup.locator('#layout-options');
+    const help = popup.locator('#preview-help');
+    const pane = popup.locator('.controls-pane');
+    const geometry = () => popup.evaluate(() => {
+        const paper = document.getElementById('page'), block = document.getElementById('addresses');
+        return { width: paper.style.width, height: paper.style.height, x: block.style.left, y: block.style.top,
+            rotation: block.style.transform, font: block.style.fontSize };
+    });
+    const original = await geometry();
+    assert.equal(await fineTune.evaluate(el => el.open), false);
+    assert.equal(await help.evaluate(el => el.open), false);
+    assert.equal(await popup.locator('#position-x').isVisible(), false);
+    assert.equal(await reset.count(), 1);
+    assert.equal(await popup.getByRole('button', { name: 'Clear saved settings' }).count(), 1);
+    assert.equal(await popup.locator('#remove-image-wrap').isVisible(), false);
+    assert.equal(await popup.locator('#print .toolbar-icon').count(), 1);
+    assert.ok(await popup.locator('#declaration-caption').isVisible());
+    assert.match(await popup.locator('#declaration-caption').textContent(), /carrier.*sign by hand/i);
+    assert.equal(await popup.locator('label[for="delivery-template"]').evaluate(n => n.firstChild.textContent), 'Delivery note');
+    assert.equal(await popup.locator('#delivery-template option[value="safe-place"]').textContent(), 'Leave in safe place');
+    const gmBefore = await page.evaluate(() => window.__gmCalls.length);
+    await fineTune.locator('summary').click();
+    assert.ok(await popup.locator('#position-x').isVisible());
+    await fineTune.locator('summary').click();
+    assert.equal(await popup.locator('#position-x').isVisible(), false);
+    await help.locator('summary').click();
+    assert.match(await help.textContent(), /never saves buyer details/);
+    assert.match(await help.textContent(), /review your manager’s sync settings/);
+    await help.locator('summary').click();
+    assert.deepEqual(await geometry(), original);
+    assert.equal(await page.evaluate(() => window.__gmCalls.length), gmBefore);
+    for (const [width, height] of [[850,900], [640,560], [360,640], [320,480]]) {
+        await popup.setViewportSize({ width, height });
+        assert.ok(await popup.locator('.toolbar').evaluate(n => n.scrollWidth <= n.clientWidth + 1));
+        assert.ok(await pane.evaluate(n => n.scrollWidth <= n.clientWidth + 1), 'control pane horizontal overflow at ' + width);
+        // Scroll the pane from first to last control; Print stays outside that scroll.
+        await pane.evaluate(el => { el.scrollTop = el.scrollHeight; });
+        const r = await print.boundingBox();
+        assert.ok(r && r.x >= 0 && r.y >= 0 && r.x + r.width <= width + 1 && r.y + r.height <= height + 1);
+        assert.ok(await print.evaluate(el => {
+            const b = el.getBoundingClientRect(), hit = document.elementFromPoint(b.x+b.width/2, b.y+b.height/2);
+            return el === hit || el.contains(hit);
+        }), 'Print is not obscured at ' + width);
+        await pane.evaluate(el => { el.scrollTop = 0; });
+    }
+    await popup.locator('#delivery-template').selectOption('safe-place');
+    assert.equal(await popup.locator('#delivery-text').textContent(), 'Leave in mailbox or safe place if unattended');
+    // Preserving the visual anchor after changing an optional row converts
+    // CSS pixels back to physical millimetres. Chromium can produce tiny
+    // fractional serialization differences after resize/scroll. Keep exact
+    // paper dimensions, angle and font, and allow only <0.08px in X/Y.
+    const after = await geometry();
+    const { x: actualX, y: actualY, ...other } = after;
+    const { x: initialX, y: initialY, ...expectedOther } = original;
+    assert.deepEqual(other, expectedOther);
+    await expectNearMm(actualX, Number.parseFloat(initialX), 0.02);
+    await expectNearMm(actualY, Number.parseFloat(initialY), 0.02);
+    await popup.emulateMedia({ media: 'print' });
+    assert.equal(await popup.locator('.toolbar').isVisible(), false);
+    assert.equal(await popup.locator('#page').isVisible(), true);
+    assert.deepEqual(unexpected, []);
+});
+
+test('RC12 icon hints support keyboard, hover, Escape and safe image removal with no clipping', async t => {
+    const { page, unexpected } = await fixture(t);
+    const popup = await openPopup(page, '#copy span', false);
+    await popup.setViewportSize({ width: 360, height: 640 });
+    const reset = popup.getByRole('button', { name: 'Reset position', exact: true });
+    const resetHint = popup.locator('#reset-position-wrap .tool-tip');
+    const remove = popup.getByRole('button', { name: 'Remove image', exact: true });
+    const removeHint = popup.locator('#remove-image-wrap .tool-tip');
+    await popup.locator('#recipient-name').dblclick();
+    const centered = await readInline(popup, 'left');
+    assert.notEqual(centered, '26mm');
+    await reset.focus();
+    assert.equal(await resetHint.evaluate(n => getComputedStyle(n).visibility), 'visible');
+    await popup.keyboard.press('Escape');
+    assert.equal(await resetHint.evaluate(n => getComputedStyle(n).visibility), 'hidden');
+    assert.equal(await readInline(popup, 'left'), centered);
+    await popup.keyboard.press('Escape');
+    await expectNearMm(await readInline(popup, 'left'), 26);
+    await reset.hover(); // pointer hover, not a synthetic storage-changing click
+    assert.equal(await resetHint.evaluate(n => getComputedStyle(n).visibility), 'visible');
+    await resetHint.hover(); // enter the actual tooltip; it must stay readable
+    assert.equal(await resetHint.evaluate(n => getComputedStyle(n).visibility), 'visible');
+    await popup.locator('#print').hover();
+    await popup.locator('#print').focus();
+    assert.equal(await resetHint.evaluate(n => getComputedStyle(n).visibility), 'hidden');
+    const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX1cAAAAASUVORK5CYII=', 'base64');
+    await popup.locator('#local-file').setInputFiles({ name: 'synthetic-pixel.png', mimeType: 'image/png', buffer: pixel });
+    await popup.locator('#local-image').waitFor({ state: 'visible' });
+    await remove.waitFor();
+    await remove.hover();
+    assert.equal(await removeHint.evaluate(n => getComputedStyle(n).visibility), 'visible');
+    assert.ok(await removeHint.evaluate(n => {
+        const r = n.getBoundingClientRect(), pane = n.closest('.controls-pane').getBoundingClientRect();
+        return r.left >= pane.left - 1 && r.right <= pane.right + 1 && r.top >= pane.top - 1 && r.bottom <= pane.bottom + 1;
+    }), 'remove-image hint must fit its scroll pane');
+    await removeHint.hover();
+    assert.equal(await removeHint.evaluate(n => getComputedStyle(n).visibility), 'visible');
+    await remove.click();
+    assert.equal(await popup.locator('#remove-image-wrap').isVisible(), false);
+    assert.equal(await popup.locator('#local-image').isVisible(), false);
     assert.deepEqual(unexpected, []);
 });

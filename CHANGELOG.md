@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.0-rc.12 — experimental preview candidate
+
+- Redesign the owned popup screen-only controls as a compact envelope preview with a persistent Print action, reset-position icon, four clear groups (Paper, Address details, From and Extras), and concise native form labels. The printable page, original origins, rotation and underlying native eBay Copy workflow are unchanged.
+- Fold advanced layout and longer privacy/help text into native keyboard-operable disclosures; retain visible sender-manager and unsigned-declaration guidance. Invalid position/text-size inputs reveal the relevant advanced controls.
+- Draw local line icons for Print, Reset position and Remove image. Secondary icon actions have hover/focus hints and accessible names, touch-size labels, and Escape dismisses a visible hint before restoring position. Keep the destructive Clear saved action explicitly labelled.
+- Keep exact printed delivery/handling text, original paper dimensions, cache keys and trusted ownership/gesture checks. Add synthetic and Chromium regressions for narrow viewports, disclosures, persistent Print, icon hints and print geometry. No new grants or external resources.
+
 ## 1.4.0-rc.11 — experimental preview candidate
 
 - Place the optional local image in the top-left sender region, below the sender when enabled and nonempty, otherwise at the 10 mm safe inset. Preserve aspect ratio, limit size to available paper and recipient space, and warn/omit when fitting safely is impossible. Images remain temporary and independent of recipient orientation and declaration.
