@@ -744,7 +744,10 @@ test('fixed templates reject hostile values; only phone visibility preference is
         assert.equal(await popup.locator('#handling-label').textContent(), '');
     }
     await popup.locator('#delivery-template').selectOption('safe-place');
-    assert.equal(await popup.locator('#delivery-note').textContent(), await popup.locator('#delivery-template option:checked').textContent());
+    // RC12 shortens the menu label only; the actual printed instruction
+    // must stay identical to the original fixed template.
+    assert.equal(await popup.locator('#delivery-template option:checked').textContent(), 'Leave in safe place');
+    assert.equal(await popup.locator('#delivery-note').textContent(), 'Leave in mailbox or safe place if unattended');
     await popup.locator('#handling-template').selectOption('care');
     // Trusted control changes save automatically.
     const stored = await page.evaluate(key => window.__gmCache[key], CACHE_KEY);
@@ -1204,7 +1207,16 @@ test('RC12 compact controls, pinned Print, native disclosures and full safe text
     }
     await popup.locator('#delivery-template').selectOption('safe-place');
     assert.equal(await popup.locator('#delivery-text').textContent(), 'Leave in mailbox or safe place if unattended');
-    assert.deepEqual(await geometry(), original);
+    // Preserving the visual anchor after changing an optional row converts
+    // CSS pixels back to physical millimetres. Chromium can produce tiny
+    // fractional serialization differences after resize/scroll. Keep exact
+    // paper dimensions, angle and font, and allow only <0.08px in X/Y.
+    const after = await geometry();
+    const { x: actualX, y: actualY, ...other } = after;
+    const { x: initialX, y: initialY, ...expectedOther } = original;
+    assert.deepEqual(other, expectedOther);
+    await expectNearMm(actualX, Number.parseFloat(initialX), 0.02);
+    await expectNearMm(actualY, Number.parseFloat(initialY), 0.02);
     await popup.emulateMedia({ media: 'print' });
     assert.equal(await popup.locator('.toolbar').isVisible(), false);
     assert.equal(await popup.locator('#page').isVisible(), true);
