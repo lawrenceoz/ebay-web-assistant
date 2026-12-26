@@ -40,3 +40,6 @@ Use fabricated fixtures and never submit real buyer data to the issue tracker.
 - [ ] Check one actual-size scrap print against the carrier's postage, service, address and sorting zones using fabricated sender/logo content (include a wide-logo C6 sample if applicable).
 - [ ] Verify the sender-area local image remains inside safe bounds or is explicitly omitted with a warning; both orientations and narrow/custom envelopes, long sender, aviation declaration, replacement/removal and PDF.
 - [ ] Verify optional delivery/handling vector pictograms are distinct, printable, non-official and collapse with the entire row.
+
+- [x] RC12 branded DOM synthetic checks for compact toolbar disclosures, accessible icon labels and Escape-first hint dismissal, preserving paper geometry.
+- [ ] Verify the full RC12 Chromium suite in clean CI, including persistent Print and 320–850 px viewport layouts, help/disclosure, hover/focus and unchanged print geometry.

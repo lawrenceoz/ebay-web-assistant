@@ -988,3 +988,44 @@ test('unsigned code-only aviation declaration is opt-in and removable without ne
     assert.equal(e['aviation-declaration'].hidden, true); assertXY(e, 30, 35);
     assert.deepEqual(stored(), {});
 });
+
+
+test('RC12 toolbar ships semantic disclosures, labelled icons and untouched printable geometry; Escape dismisses hints first', async () => {
+    const entry = syntheticEntry();
+    entry.click();
+    const { e, document } = entry.state();
+    const layout = document.getElementById('layout-options');
+    const help = document.getElementById('preview-help');
+    const reset = document.getElementById('reset-position');
+    const resetWrap = document.getElementById('reset-position-wrap');
+    const removeWrap = document.getElementById('remove-image-wrap');
+    assert.equal(layout.tagName, 'details'); assert.equal(layout.getAttribute('open'), null);
+    assert.equal(help.tagName, 'details'); assert.equal(help.getAttribute('open'), null);
+    assert.equal(layout.querySelector('summary')?.textContent ?? layout.firstChild.textContent, 'Fine-tune layout');
+    assert.equal(reset.getAttribute('aria-label'), 'Reset position');
+    assert.equal(e['remove-image'].getAttribute('aria-label'), 'Remove image');
+    assert.equal(removeWrap.hidden, true);
+    assert.equal(e.print.textContent, 'Print');
+    near(e.addresses.style.left, 26); near(e.addresses.style.top, 120);
+    e.addresses.fire('dblclick', event(new Element()));
+    const centered = e.addresses.style.left;
+    assert.notEqual(centered, '26mm');
+    reset.fire('focus');
+    assert.equal(resetWrap.dataset.tipActive, 'true');
+    document.fire('keydown', { key: 'Escape' });
+    assert.equal(resetWrap.dataset.tipActive, 'false');
+    assert.equal(e.addresses.style.left, centered);
+    document.fire('keydown', { key: 'Escape' });
+    near(e.addresses.style.left, 26);
+    reset.fire('blur');
+    resetWrap.fire('pointerenter', { pointerType: 'mouse' });
+    assert.equal(resetWrap.dataset.tipActive, 'true');
+    resetWrap.fire('pointerleave');
+    assert.equal(resetWrap.dataset.tipActive, 'false');
+    resetWrap.fire('pointerenter', { pointerType: 'touch' });
+    assert.equal(resetWrap.dataset.tipActive, 'false');
+    e['position-x'].value = '';
+    e.print.fire('click');
+    assert.equal(layout.open, true);
+    assert.equal(entry.calls.print, 0);
+});
