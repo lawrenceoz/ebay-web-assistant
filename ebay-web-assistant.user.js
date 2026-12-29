@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         eBay Web Assistant
 // @namespace    urn:ebay-web-assistant:lawrenceoz
-// @version      1.4.0-rc.12
+// @version      1.4.0-rc.13
 // @description  Local shipping-address print previews for eBay Australia.
 // @author       LawrenceOZ
 // @license      GPL-3.0-only
@@ -184,6 +184,18 @@
     // Static, compile-time presentation data. Recipient fields never enter an
     // HTML parser, executable string, or attribute. The blank stays about:blank.
     const PREVIEW_CSP = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src blob: data:; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'";
+    // Local/system font stacks only. Cache and controls store these fixed keys,
+    // never free-form CSS, external font URLs, or recipient content.
+    const ADDRESS_FONTS = Object.freeze({
+        arial: 'Arial, Helvetica, sans-serif',
+        calibri: 'Calibri, Carlito, Arial, sans-serif',
+        segoe: '"Segoe UI", Arial, sans-serif',
+        verdana: 'Verdana, Geneva, sans-serif',
+        tahoma: 'Tahoma, Arial, sans-serif',
+        times: '"Times New Roman", Times, serif'
+    });
+    const ADDRESS_WEIGHTS = Object.freeze({ regular: '400', bold: '700' });
+    const allowedChoice = (choices, value) => typeof value === 'string' && Object.hasOwn(choices, value);
     const PREVIEW_CSS = `* { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; padding: 0; font-family: Arial, sans-serif; }
@@ -232,6 +244,8 @@ body { background: #e8edf1; color: #111; }
 .control { display: flex; flex-direction: column; gap: 3px; font-size: 12px; font-weight: 600; min-width: 0; max-width: 100%; }
 .control select, .control input[type=number], .control textarea { width: 100%; min-width: 0; max-width: 100%; padding: 5px 7px; }
 .control select { text-overflow: ellipsis; }
+.typography-grid { grid-template-columns: minmax(0, 1.6fr) minmax(0, .8fr) minmax(0, 1fr); margin-bottom: 6px; }
+@media (max-width: 350px) { .field-grid.typography-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .typography-grid .font-family-control { grid-column: 1 / -1; } }
 .control select[title] { cursor: pointer; }
 #sender-input { min-height: 56px; resize: vertical; }
 .checks { display: flex; gap: 2px 14px; flex-wrap: wrap; align-items: center; }
@@ -279,13 +293,14 @@ body { background: #e8edf1; color: #111; }
 #page { position: relative; margin: 0 auto; width: 210mm; height: 297mm; background: white; box-shadow: 0 2px 12px #999; overflow: hidden; }
 #sender-address { position: absolute; top: 10mm; left: 10mm; max-width: min(80mm, 45%); font: 10pt/1.35 Arial, Helvetica, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; }
 #addresses { position: absolute; top: 120mm; left: 26mm; width: max-content; max-width: 175mm;
-    font-family: Arial, Helvetica, sans-serif; font-size: 16pt; font-weight: bold; color: #111; line-height: 1.5;
+    font-family: Arial, Helvetica, sans-serif; font-size: 16pt; font-weight: 400; color: #111; line-height: 1.5;
     user-select: text; transform-origin: center center; overflow-wrap: anywhere; }
 #addresses .street-line, #addresses .phone-number, #addresses .ebay-identifier { padding-left: 1em; }
 #addresses .locality, #addresses .country-line { padding-left: 1em; }
 #addresses .hideable { font-size: 12pt; }
 #handling-label { font-size: 22pt; color: #333; margin: 0 0 0.6em; font-weight: bold; }
-#delivery-note { font-size: 12pt; margin-bottom: 0.35em; }
+#delivery-note { font-size: 12pt; margin-bottom: 0.35em; font-weight: bold; }
+#delivery-note, #handling-label { font-family: Arial, Helvetica, sans-serif; }
 #dragHandle { position: absolute; top: -29px; left: 0; padding: 4px 12px; background: #444;
     color: white; border: 0; border-radius: 4px; font: 12px Arial, sans-serif; cursor: grab; touch-action: none; user-select: none; }
 #dragHandle:active { cursor: grabbing; }
@@ -363,10 +378,6 @@ body { background: #e8edf1; color: #111; }
                         ["details", {"class": "disclosure", "id": "layout-options"}, [
                             ["summary", {}, ["Fine-tune layout"]],
                             ["div", {"class": "field-grid"}, [
-                                ["label", {"class": "control", "for": "font-size"}, [
-                                    "Text size (pt)",
-                                    ["input", {"id": "font-size", "type": "number", "min": "8", "max": "30", "step": "1", "value": "16"}, []]
-                                ]],
                                 ["label", {"class": "control", "for": "layout"}, [
                                     "Start position",
                                     ["select", {"id": "layout"}, [
@@ -387,6 +398,30 @@ body { background: #e8edf1; color: #111; }
                     ]],
                     ["fieldset", {"class": "control-group"}, [
                         ["legend", {}, ["Address details"]],
+                        ["div", {"class": "field-grid typography-grid"}, [
+                            ["label", {"class": "control font-family-control", "for": "font-family"}, [
+                                "Font",
+                                ["select", {"id": "font-family", "title": "Recipient address font (uses local fonts)"}, [
+                                    ["option", {"value": "arial", "selected": ""}, ["Arial"]],
+                                    ["option", {"value": "calibri"}, ["Calibri"]],
+                                    ["option", {"value": "segoe"}, ["Segoe UI"]],
+                                    ["option", {"value": "verdana"}, ["Verdana"]],
+                                    ["option", {"value": "tahoma"}, ["Tahoma"]],
+                                    ["option", {"value": "times"}, ["Times New Roman"]]
+                                ]]
+                            ]],
+                            ["label", {"class": "control", "for": "font-size"}, [
+                                "Size (pt)",
+                                ["input", {"id": "font-size", "type": "number", "min": "8", "max": "30", "step": "1", "value": "16"}, []]
+                            ]],
+                            ["label", {"class": "control", "for": "font-weight"}, [
+                                "Weight",
+                                ["select", {"id": "font-weight", "title": "Recipient address font weight"}, [
+                                    ["option", {"value": "regular", "selected": ""}, ["Regular"]],
+                                    ["option", {"value": "bold"}, ["Bold"]]
+                                ]]
+                            ]]
+                        ]],
                         ["div", {"class": "checks"}, [
                             ["label", {"class": "check", "for": "show-id"}, [
                                 ["input", {"id": "show-id", "type": "checkbox", "checked": "", "disabled": ""}, []], "eBay ID"
@@ -464,7 +499,7 @@ body { background: #e8edf1; color: #111; }
                     ["details", {"class": "disclosure help", "id": "preview-help"}, [
                         ["summary", {}, ["Help & privacy"]],
                         ["p", {}, ["Drag the address to move it. Double-click to center or restore; Esc resets. Right-click an optional printed item to hide it."]],
-                        ["p", {}, ["Remember settings saves paper, text size, layout, deliberate X/Y adjustments, address display preferences and your own sender address in your userscript manager. It never saves buyer details, individual hidden ID rows, delivery/handling choices or local images."]],
+                        ["p", {}, ["Remember settings saves paper, recipient font, size, weight, layout, deliberate X/Y adjustments, address display preferences and your own sender address in your userscript manager. It never saves buyer details, individual hidden ID rows, delivery/handling choices or local images."]],
                         ["p", {}, ["Verify recalled settings and sender before printing; review your manager’s sync settings. Turn Remember off or clear saved settings to erase the cache. Re-enabling saves the sender text currently shown."]],
                         ["p", {}, ["Local images stay near the sender, separate from the recipient. An image that cannot fit safely is omitted with a warning. Verify carrier requirements before using the unsigned declaration and sign it yourself only when truthful."]]
                     ]]
@@ -795,8 +830,12 @@ body { background: #e8edf1; color: #111; }
             let dims = custom ? [Number($('paper-width').value), Number($('paper-height').value)] : sizes[paper];
             const font = Number($('font-size').value);
             if (!validPaper(paper) || !dims || !dims.every(n => valid(n, 75, 420)) || !valid(font, 8, 30)) {
-                if (!valid(font, 8, 30)) $('layout-options').open = true;
                 message('Enter a paper width/height of 75–420 mm and a font size of 8–30 pt.', true);
+                return false;
+            }
+            const family = $('font-family').value, weight = $('font-weight').value;
+            if (!allowedChoice(ADDRESS_FONTS, family) || !allowedChoice(ADDRESS_WEIGHTS, weight)) {
+                message('Choose a supported address font and weight.', true);
                 return false;
             }
             [width, height] = dims.map(round);
@@ -807,6 +846,8 @@ body { background: #e8edf1; color: #111; }
             $('paper-rule').textContent = paperCSS;
             updatePaperRule(paperCSS);
             block.style.fontSize = font + 'pt';
+            block.style.fontFamily = ADDRESS_FONTS[family];
+            block.style.fontWeight = ADDRESS_WEIGHTS[weight];
             block.style.transform = rotation ? 'rotate(90deg)' : 'none';
             block.style.maxWidth = Math.min(rotation ? height - 12 : width - 12, 175) + 'mm';
             if (reset) setStartingPosition(paper, validPreset($('layout').value) ? $('layout').value : 'original');
@@ -1039,7 +1080,7 @@ body { background: #e8edf1; color: #111; }
         });
         ['paper', 'paper-width', 'paper-height', 'rotation', 'layout'].forEach(id => $(id).addEventListener('change', () => applyPaper()));
         ['position-x', 'position-y'].forEach(id => $(id).addEventListener('change', applyTypedPosition));
-        $('font-size').addEventListener('change', () => applyPaper({ reset: false }));
+        ['font-family', 'font-size', 'font-weight'].forEach(id => $(id).addEventListener('change', () => applyPaper({ reset: false })));
         $('calibration-state').addEventListener('change', applyCalibrations);
         $('reset-position').addEventListener('click', restore);
         $('print').addEventListener('click', () => {
@@ -1085,7 +1126,7 @@ body { background: #e8edf1; color: #111; }
         // A replacement node with the same id cannot supply cache content,
         // even if a real click subsequently occurs on another control.
         const controlIds = ['remember-settings', 'clear-settings', 'sender-cache-status', 'sender-input',
-            'calibration-state', 'paper', 'paper-width', 'paper-height', 'font-size', 'layout',
+            'calibration-state', 'paper', 'paper-width', 'paper-height', 'font-size', 'font-family', 'font-weight', 'layout',
             'rotation', 'position-x', 'position-y', 'show-id', 'show-sender', 'show-country',
             'show-phone', 'show-aviation', 'dragHandle'];
         const controls = new Map(controlIds.map(id => [id, domById.call(doc, id)]));
@@ -1100,7 +1141,7 @@ body { background: #e8edf1; color: #111; }
         const bounded = (n, min, max) => typeof n === 'number' && Number.isFinite(n) && n >= min && n <= max;
         const paperOK = n => typeof n === 'string' && (Object.hasOwn(sizes, n) || n === 'custom');
         const presetOK = n => n === 'original' || n === 'general';
-        const fresh = () => ({ remember: true, paper: 'A4', width: 210, height: 297, font: 16,
+        const fresh = () => ({ remember: true, paper: 'A4', width: 210, height: 297, font: 16, fontFamily: 'arial', fontWeight: 'regular',
             preset: 'original', placements: [], flags: { ...flags }, sender: '' });
         function placement(value) {
             if (!value || !paperOK(value.paper) || !presetOK(value.preset) ||
@@ -1119,6 +1160,8 @@ body { background: #e8edf1; color: #111; }
                 if (bounded(raw.height, 75, 420)) result.height = round(raw.height);
             } else [result.width, result.height] = sizes[result.paper];
             if (bounded(raw.font, 8, 30)) result.font = raw.font;
+            if (allowedChoice(ADDRESS_FONTS, raw.fontFamily)) result.fontFamily = raw.fontFamily;
+            if (allowedChoice(ADDRESS_WEIGHTS, raw.fontWeight)) result.fontWeight = raw.fontWeight;
             if (presetOK(raw.preset) && (!legacy || raw.preset === 'original' || raw.layoutVersion === 2)) result.preset = raw.preset;
             const candidates = legacy ? [raw.placement && { paper: raw.paper, preset: raw.preset,
                 width: raw.width, height: raw.height, rotation: raw.placement.rotation, x: raw.placement.x, y: raw.placement.y }] :
@@ -1174,17 +1217,21 @@ body { background: #e8edf1; color: #111; }
             $('paper-width').value = String(config.width);
             $('paper-height').value = String(config.height);
             $('font-size').value = String(config.font);
+            $('font-family').value = config.fontFamily;
+            $('font-weight').value = config.fontWeight;
             $('layout').value = config.preset;
             applyCalibration();
         }
         recall();
         const readLayout = () => {
             const paper = $('paper').value, preset = $('layout').value;
+            const fontFamily = $('font-family').value, fontWeight = $('font-weight').value;
             const font = Number($('font-size').value);
             const dims = paper === 'custom' ? [Number($('paper-width').value), Number($('paper-height').value)] : sizes[paper];
             if (!paperOK(paper) || !presetOK(preset) || !dims || !dims.every(n => bounded(n, 75, 420)) ||
-                !String($('font-size').value).trim() || !bounded(font, 8, 30)) return false;
-            Object.assign(config, { paper, preset, width: round(dims[0]), height: round(dims[1]), font });
+                !String($('font-size').value).trim() || !bounded(font, 8, 30) ||
+                !allowedChoice(ADDRESS_FONTS, fontFamily) || !allowedChoice(ADDRESS_WEIGHTS, fontWeight)) return false;
+            Object.assign(config, { paper, preset, width: round(dims[0]), height: round(dims[1]), font, fontFamily, fontWeight });
             return true;
         };
         function retireLegacy() {
@@ -1263,7 +1310,7 @@ body { background: #e8edf1; color: #111; }
             config.sender = sender;
             save();
         });
-        for (const id of ['paper', 'paper-width', 'paper-height', 'font-size', 'layout']) {
+        for (const id of ['paper', 'paper-width', 'paper-height', 'font-size', 'font-family', 'font-weight', 'layout']) {
             domAdd.call($(id), 'change', event => { if (trustedCurrent(event) && readLayout()) save(); });
         }
         function deliberatePlacement(event) {

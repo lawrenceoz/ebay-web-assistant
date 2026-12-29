@@ -239,7 +239,7 @@ function syntheticEntry({ fields = defaultFields, second = null, phone = '0000 0
     let copyMode=true;
     function click(target=copy,type='dblclick',trusted=true){copyMode=Boolean(target.closest(copySelector));const e=event(target,{isTrusted:trusted});document.fire(type,e);return e;}
     function state(){
-        const ids=['page','addresses','dragHandle','status','paper','paper-width','paper-height','font-size','rotation','layout','position-x','position-y','show-phone','phone-number','show-id','show-country','recipient-country','delivery-template','delivery-note','delivery-icon','delivery-text','handling-template','handling-label','handling-icon','handling-text','width-control','height-control','paper-rule','local-image','local-file','show-sender','sender-address','sender-label','sender-text','sender-input','remember-settings','clear-settings','calibration-state','sender-cache-status','show-aviation','aviation-declaration','remove-image','reset-position','print'];
+        const ids=['page','addresses','dragHandle','status','paper','paper-width','paper-height','font-size','font-family','font-weight','rotation','layout','position-x','position-y','show-phone','phone-number','show-id','show-country','recipient-country','delivery-template','delivery-note','delivery-icon','delivery-text','handling-template','handling-label','handling-icon','handling-text','width-control','height-control','paper-rule','local-image','local-file','show-sender','sender-address','sender-label','sender-text','sender-input','remember-settings','clear-settings','calibration-state','sender-cache-status','show-aviation','aviation-declaration','remove-image','reset-position','print'];
         const e=Object.fromEntries(ids.map(id=>[id,popupDoc.getElementById(id)]));
         return {e,window:popup,document:popupDoc,calls,identifiers:e.addresses.querySelectorAll('.ebay-identifier'),streets:e.addresses.querySelectorAll('.street-line'),recipient:popupDoc.getElementById('recipient-name'),gm:gmStore,stored:()=>JSON.parse(JSON.stringify(gmStore?.get(CACHE_KEY)||{}))};
     }
@@ -880,7 +880,7 @@ test('manager-scoped automatic settings: migrate safely, trusted updates only, r
     e['paper'].value = 'C5'; e['paper'].fire('change', { isTrusted: true });
     setXY(e, 30, 35, true);
     const saved = JSON.parse(JSON.stringify(gm.get(CACHE_KEY)));
-    assert.deepEqual(Object.keys(saved).sort(), ['flags', 'font', 'height', 'paper', 'placements', 'preset', 'remember', 'revision', 'sender', 'width']);
+    assert.deepEqual(Object.keys(saved).sort(), ['flags', 'font', 'fontFamily', 'fontWeight', 'height', 'paper', 'placements', 'preset', 'remember', 'revision', 'sender', 'width']);
     assert.deepEqual(saved.placements, [{ paper: 'C5', preset: 'original', width: 229, height: 162, rotation: 0, x: 30, y: 35 }]);
     assert.doesNotMatch(JSON.stringify(saved), /safe-place|Australia|Example McName|0000 000 000/);
     const compromised=popupHarness(await entry.html(),{gmStore:gm});
@@ -1028,4 +1028,39 @@ test('RC12 toolbar ships semantic disclosures, labelled icons and untouched prin
     e.print.fire('click');
     assert.equal(layout.open, true);
     assert.equal(entry.calls.print, 0);
+});
+
+test('RC13 recipient typography defaults to regular, supports explicit font and weight, and safely recalls preferences', async () => {
+    const gm = new Map([[CACHE_KEY, { remember:true, font:14, paper:'A4', sender:'Example Sender' }]]);
+    const entry = syntheticEntry({gmStore:gm}); entry.click();
+    const {e,stored} = entry.state();
+    assert.equal(e['font-family'].value,'arial');
+    assert.equal(e['font-weight'].value,'regular');
+    assert.equal(e.addresses.style.fontWeight,'400');
+    assert.equal(e.addresses.style.fontSize,'14pt');
+    setXY(e,30,35,true);
+    e['font-family'].value='times'; e['font-family'].fire('change',{isTrusted:true});
+    assert.match(e.addresses.style.fontFamily,/Times New Roman/);
+    e['font-weight'].value='bold'; e['font-weight'].fire('change',{isTrusted:true});
+    assert.equal(e.addresses.style.fontWeight,'700');
+    assertXY(e,30,35);
+    assert.equal(stored().fontFamily,'times');
+    assert.equal(stored().fontWeight,'bold');
+    const again=popupHarness(await entry.html(),{gmStore:gm});
+    assert.equal(again.e['font-weight'].value,'bold');
+    assert.match(again.e.addresses.style.fontFamily,/Times New Roman/);
+    assertXY(again.e,30,35);
+    const revision=stored().revision;
+    e['font-family'].value='url(https://example.invalid/font)'; e['font-family'].fire('change',{isTrusted:true});
+    assert.equal(stored().revision,revision);
+    assert.match(e.addresses.style.fontFamily,/Times New Roman/);
+    const corrupt=new Map([[CACHE_KEY,{remember:true,fontFamily:'__proto__',fontWeight:'900'}]]);
+    const clean=popupHarness(await entry.html(),{gmStore:corrupt});
+    assert.equal(clean.e['font-family'].value,'arial');
+    assert.equal(clean.e['font-weight'].value,'regular');
+    assert.equal(clean.e.addresses.style.fontWeight,'400');
+    again.e['remember-settings'].checked=false; again.e['remember-settings'].fire('change',{isTrusted:true});
+    assert.deepEqual(again.stored(),{remember:false});
+    const forgotten=popupHarness(await entry.html(),{gmStore:gm});
+    assert.equal(forgotten.e['font-weight'].value,'regular');
 });
