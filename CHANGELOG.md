@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.0-rc.13 — experimental preview candidate
+
+- Default recipient typography is Arial Regular (16 pt), not bold. Select six common local font families, 8–30 pt size and Regular/Bold under Address details, with live preview and unchanged visible X/Y. Sender, declaration and optional delivery/handling typography remain independent.
+- Remember the selected font and weight with the existing trusted manager settings; older caches retain their valid size and layout and default to Regular. Unknown font and weight choices are rejected. No remote fonts, new permissions or buyer data storage.
+
 ## 1.4.0-rc.12 — experimental preview candidate
 
 - Redesign the owned popup screen-only controls as a compact envelope preview with a persistent Print action, reset-position icon, four clear groups (Paper, Address details, From and Extras), and concise native form labels. The printable page, original origins, rotation and underlying native eBay Copy workflow are unchanged.
